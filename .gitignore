@@ -1,0 +1,72 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+env/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*cookies*.txt
+*credentials*.json
+config.local.*
+
+# Logs / runtime
+*.log
+logs/
+run/
+*.pid
+
+# Downloads, transcoding, and HLS output
+cache/
+tmp/
+temp/
+artifacts/
+downloads/
+media-cache/
+partyqueue_hls_*/
+source_*/
+hls/
+segments/
+*.ts
+*.m3u8
+*.m3u
+*.mp4
+*.mkv
+*.webm
+*.m4a
+*.mp3
+*.flac
+*.aac
+*.opus
+*.part
+*.ytdl
+*.frag
+*.temp
+*.tmp
+
+# Local backups
+*.backup
+*.bak
+*.zip
