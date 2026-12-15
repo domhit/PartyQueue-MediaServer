@@ -1,106 +1,126 @@
-# PartyQueue MediaServer
+# PartyQueue MediaServer v0.2.0
 
-Experimental, standalone media-streaming service for a future PartyQueue integration. The long-term goal is to prepare YouTube music videos ahead of playback, serve a shared video stream to multiple TVs, and eventually support synchronized audio-only clients and local media.
+Independent experimental HLS streaming service, intended for future integration with the existing PartyQueue backend. **This is not a replacement for PartyQueue or SmartTube.** The backend remains responsible for votes, requests, order, repeat prevention, and next-title selection.
 
-**Current release: v0.1.0 (proof of concept).** This is a prototype, not a production-ready or synchronized PartyQueue replacement. The existing PartyQueue backend remains responsible for requests, votes, queue order, and playback policy.
+## What's new since v0.1.0
 
-## What v0.1.0 does
-
-- Resolves and downloads YouTube videos using `yt-dlp`.
-- Transcodes each video with FFmpeg to 720p H.264 video and AAC audio.
-- Prepares short HLS (`.ts`) segments and publishes a live playlist at `/live.m3u8`.
-- Accepts additional YouTube URLs through the server console while streaming.
-- Serves the same HLS playlist to multiple HTTP clients.
-- Keeps a rolling window of stream segments and exposes basic status at `/status`.
-
-**Observed in the initial test:** three requested titles played in the correct order in VLC on a Xiaomi Android TV, with a short black-frame/audio interruption at title changes. Playback over 2.4 GHz 802.11n Wi-Fi was smooth. These observations do not establish multi-device synchronization or a guaranteed transition time.
+- Modular Python package with a separate media preparation/cache engine and HTTP delivery.
+- yt-dlp format preference: **up to 1080p H.264 + AAC**, fallback to other available formats.
+- FFmpeg **stream copy** for compatible H.264/AAC sources without SponsorBlock cuts; software encoding only when necessary.
+- Optional `--encoder qsv` or `--encoder vaapi` for experimental Intel hardware encoding, with software fallback on encoder failure.
+- SponsorBlock ranges requested as metadata (`--sponsorblock-mark all`) and converted to retained time intervals. The original media is not permanently modified; cuts are applied during segment preparation.
+- Cache entries are keyed by YouTube video ID, independent of test playback order. Reordering does not discard prepared segments.
+- Cache size limit and eviction of lower-priority prepared titles. Played titles are removed.
+- HLS playlist and read-only JSON readiness status. Multiple VLC clients can connect.
+- Unit tests for YouTube URL validation and SponsorBlock range handling.
 
 ## Requirements
 
-- Python 3.10 or newer
-- FFmpeg and `ffprobe` available on `PATH`
-- `yt-dlp` available on `PATH`
-- Network access to YouTube
-- VLC or another HLS-capable player on the receiving device
+- Python 3.10+ (tested syntax and unit tests on Linux/Python; Windows runtime requires local validation)
+- `yt-dlp`, `ffmpeg`, `ffprobe` on PATH
+- An HLS player such as VLC
 
-No third-party Python packages are required for v0.1.0.
+No external Python dependencies are required.
 
-On Windows, verify the tools in PowerShell:
+## Start on Windows (PowerShell)
 
-```powershell
-py --version
-ffmpeg -version
-yt-dlp --version
-```
-
-## Quick start (Windows / PowerShell)
-
-Place `partyqueue_dynamic_hls.py` in this repository, then run:
+From the extracted project directory:
 
 ```powershell
-py .\partyqueue_dynamic_hls.py `
+py -m pip install -e .
+partyqueue-mediaserver --cache-gb 4 `
   "https://www.youtube.com/watch?v=jRGrNDV2mKc" `
   "https://www.youtube.com/watch?v=FdBqOCS8LmM"
 ```
 
-The server listens on TCP port **8090** by default. On a TV in the same trusted LAN, open this network stream in VLC:
+Alternative without installation:
+
+```powershell
+$env:PYTHONPATH = "$PWD\src"
+py -m pqms.cli "https://www.youtube.com/watch?v=jRGrNDV2mKc"
+```
+
+In VLC on the Xiaomi, open:
 
 ```text
 http://LAPTOP-IP:8090/live.m3u8
 ```
 
-Replace `LAPTOP-IP` with the Windows computer's LAN IPv4 address. If Windows Firewall blocks the connection, allow inbound TCP 8090 **only from the trusted LAN**. The playlist may initially return HTTP 503 while the first video is being prepared; retry after the server reports that segments are available.
+Replace `LAPTOP-IP` with the Windows computer's LAN IP. Restrict firewall access to your trusted LAN. The URL may return HTTP 503 until the first title is ready.
 
-While the server is running, enter another full YouTube URL at its `Queue>` prompt to add a test item. This console queue exists **only for the standalone PoC** and will not be developed into a second PartyQueue voting or scheduling system.
+While running, use the terminal:
 
-Basic status endpoint:
+- Paste a YouTube watch URL to add a test title.
+- `status` shows preparation status, stream method, cache use and pending order.
+- `order VIDEO_ID,VIDEO_ID` reorders **all pending IDs**, excluding the currently playing title.
+- `quit` stops the service.
 
-```text
-http://LAPTOP-IP:8090/status
-```
+Status API: `http://LAPTOP-IP:8090/status` (read-only). There is **no PartyQueue REST integration yet**.
 
-Stop the server with Ctrl+C.
+## Hardware encoding
 
-## Cache and storage warning
-
-**v0.1.0 is not RAM-only.** It downloads source files and creates HLS segments in a temporary directory on the host filesystem. The script prints that directory at startup. Check and remove leftover temporary data after the server has stopped; it does not currently guarantee cleanup. To use an existing RAM disk, specify its directory:
+Default `--encoder auto` currently uses software encoding for incompatible formats, and `-c copy` for compatible sources. For experimental Intel Quick Sync on Windows:
 
 ```powershell
-py .\partyqueue_dynamic_hls.py --cache R:\partyqueue "https://www.youtube.com/watch?v=jRGrNDV2mKc"
+partyqueue-mediaserver --encoder qsv "https://www.youtube.com/watch?v=jRGrNDV2mKc"
 ```
 
-The `--cache` argument changes the temporary directory; it **does not create** a RAM disk. Ensure the chosen RAM disk has sufficient capacity. Do not commit downloaded media or generated segments to Git.
+For Linux with a working `/dev/dri/renderD128` VAAPI device:
 
-## Limitations
+```bash
+partyqueue-mediaserver --encoder vaapi 'https://www.youtube.com/watch?v=jRGrNDV2mKc'
+```
 
-- Video preparation currently downloads and transcodes complete titles before playback; it is not yet an incremental, zero-copy pipeline.
-- The PoC uses 720p output, not the planned 1080p preference.
-- Every new title starts a separate HLS timeline with a discontinuity marker. Brief decoder/audio interruptions are possible.
-- No SponsorBlock filtering or virtual skip-segment timeline yet.
-- No synchronized playback clock or drift correction between clients.
-- No audio-only stream, local media library, REST control API, or PartyQueue backend integration.
-- No authentication, TLS, rate limiting, or production hardening. **Do not expose port 8090 to the internet.**
-- Queue edits are append-only in this PoC; there is no guest voting, reprioritization, or protected-current-track scheduling.
-- Live segments have a finite retention window; clients that fall too far behind may need to reconnect.
+Hardware acceleration is **not guaranteed** merely because FFmpeg lists an encoder. Check actual driver support, performance, and image output. A failed hardware encoding attempt retries with `libx264`. The H.264/AAC stream-copy path does not need Quick Sync.
 
-## Planned architecture (v0.2+)
+## Cache behavior
 
-Keep the media service independent from PartyQueue and deployable on Windows for development and later in Docker or LXC on Proxmox.
+By default, data is written to the operating system's **temporary directory on disk**. This is **not RAM-only**. To use an existing Windows RAM disk or Linux tmpfs:
 
-1. **Resolver:** dynamically prefer 1080p and compatible H.264/AAC streams; use alternative codecs where appropriate.
-2. **Cache:** RAM-first source and segment caches, separate from queue order, with capacity limits and eviction rules. Preserve the currently playing title.
-3. **Transcode manager:** prefer remux/stream copy; use Intel Quick Sync via QSV/VAAPI when transcoding is needed and available; provide a software fallback.
-4. **SponsorBlock:** store skip ranges as metadata and build a virtual playback timeline instead of permanently altering source media.
-5. **Segment pipeline:** prepare titles early and publish playable segments incrementally.
-6. **Playback adapter:** accept readiness-aware playback decisions from the existing PartyQueue backend. Never interrupt the current video, and never stall the stream waiting for an unprepared title.
-7. **Synchronization:** measure client offsets, then evaluate an Android TV Media3/ExoPlayer client and a common playback clock; add an audio-only output later.
+```powershell
+partyqueue-mediaserver --cache R:\partyqueue --cache-gb 4 "https://www.youtube.com/watch?v=jRGrNDV2mKc"
+```
 
-**Responsibility boundary:** PartyQueue remains the sole authority for requests, votes, ordering, repeat prevention, and choosing the next playable item. MediaServer resolves, prepares, caches, and serves media and reports readiness. The v0.1 console queue is only a temporary testing mechanism.
+The directory must already exist. The cache limit controls retained prepared segment data; it is **not a strict bound on in-progress downloads, FFmpeg temporary output, or the live window**. For production, a filesystem quota/container memory limit and disk-free checks will be needed.
 
-## Safety and rights
+The media source file is deleted after successful HLS preparation; prepared segments remain cached until played or evicted. Incomplete/failed downloads and stopped sessions can leave temporary data. The service prints its cache path for manual cleanup after stopping.
 
-Use only content you are permitted to access and process, and respect the terms and rights associated with each media source. Keep private recordings on private infrastructure. Never commit authentication cookies, credentials, signed media URLs, or downloaded content.
+## SponsorBlock
 
-## Version history
+The server reads SponsorBlock chapter metadata through yt-dlp and prepares a virtual playback timeline. Default excluded categories: `sponsor`, `selfpromo`, `interaction`, `music_offtopic`, `intro`, `outro`. Precise cuts require transcoding, since arbitrary time boundaries are not necessarily keyframes. Disable with `--no-sponsorblock`.
 
-- **v0.1.0:** First dynamic HLS streaming proof of concept, tested with VLC on Android TV.
+Note: Category metadata depends on the current yt-dlp/YouTube response. Check the output with real videos; the presence and accuracy of SponsorBlock annotations are not guaranteed.
+
+## Known limitations and safety
+
+- **Preparation is still whole-title, not incremental.** A video becomes `READY_FULL` only after its complete download and segmentation. This is an architectural v0.2 step, not yet the final segment-by-segment prefetch design.
+- One preparation worker; background download/encode may take time. The playback worker skips titles that are not ready, but if none is ready the live feed can stall. A production PartyQueue adapter must provide a ready fallback before the current title ends.
+- The test console order is not a voting/queue system. It exists solely to exercise the future adapter boundary.
+- Per-title HLS discontinuities may produce a short black frame or audio gap. The goal is <1 second, **not yet a verified guarantee**.
+- No synchronized clock or drift correction, no audio-only output, no local media source, and no Docker/LXC deployment yet.
+- No authentication, TLS or rate limiting. Bind only to a trusted LAN. **Never expose this test service to the internet.**
+- Cache eviction currently discards the farthest prepared title when over limit; it will be re-prepared when needed in a future iteration. Do not rely on unlimited cache.
+- HLS segment length is a target (2 seconds); in copy mode it depends on source keyframes.
+- Only process media you have the rights and permission to access; respect source terms. Do not commit signed media URLs, cookies or downloaded media.
+
+## Development and tests
+
+```powershell
+py -m unittest discover -s tests -v
+```
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ROADMAP.md](docs/ROADMAP.md), and [CHANGELOG.md](CHANGELOG.md).
+
+### Optional launcher without pip installation
+
+From PowerShell in the extracted folder:
+
+```powershell
+.\start_windows.ps1
+```
+
+This uses the two sample URLs and the system temporary directory. To select an existing RAM disk:
+
+```powershell
+.\start_windows.ps1 -Cache 'R:\partyqueue' -Encoder qsv
+```
