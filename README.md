@@ -124,3 +124,11 @@ This uses the two sample URLs and the system temporary directory. To select an e
 ```powershell
 .\start_windows.ps1 -Cache 'R:\partyqueue' -Encoder qsv
 ```
+
+## Experimental SmartCut update (v0.2.1)
+
+For H.264/AAC sources with SponsorBlock cuts, the server now **attempts** to encode only the short pieces surrounding cut boundaries and to stream-copy the intact keyframe-aligned interiors. It uses `ffprobe` to find keyframes, FFmpeg to produce short MPEG-TS pieces, and the concat demuxer to generate the HLS output. The log shows `[SMARTCUT]` with encoded and copied seconds, or `[SMARTCUT FALLBACK]` if the optimized path fails.
+
+This is experimental: concatenating original H.264 and libx264-produced GOPs can cause codec-parameter transitions, timestamp discontinuities, frame loss or player-specific glitches. FFmpeg decode validation is performed, but **VLC/Android TV visual and audio verification remains essential**. On failure, the original full-transcode path is used. Non-H.264/AAC input continues through the full-transcode path. SmartCut currently uses software libx264 at the boundaries even when QSV/VAAPI is selected; hardware encoding remains available for full-transcode fallback.
+
+For the first validation, compare a video with SponsorBlock cuts against `--no-sponsorblock` and check both cut boundaries and the final duration. A fully working SmartCut is not yet a guarantee of frame-accurate, glitch-free transitions.

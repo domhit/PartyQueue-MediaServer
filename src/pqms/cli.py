@@ -45,7 +45,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    p = argparse.ArgumentParser(description='PartyQueue MediaServer 0.2.0 experimental HLS server')
+    p = argparse.ArgumentParser(description='PartyQueue MediaServer 0.2.1 experimental HLS server')
     p.add_argument('--port', type=int, default=8090)
     p.add_argument('--bind', default='0.0.0.0', help='Bind address; LAN only, no authentication')
     p.add_argument('--cache', help='Existing RAM disk / tmpfs path; defaults to system temp (disk!)')

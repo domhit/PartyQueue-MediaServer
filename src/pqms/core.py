@@ -211,6 +211,24 @@ class Service:
                   str(hls / "part_%05d.ts"), str(output)]
         copy_ok = (not has_cuts and video["codec_name"] == "h264" and audio["codec_name"] == "aac"
                    and int(video.get("width", 0)) <= 1920 and int(video.get("height", 0)) <= 1080)
+        # SmartCut tries stream-copy between keyframes and reencodes only cut edges.
+        # If validation fails, fall back to the existing full-transcode path.
+        if has_cuts and video["codec_name"] == "h264" and audio["codec_name"] == "aac":
+            from .smartcut import prepare_smartcut
+            try:
+                stats = prepare_smartcut(source, keep, output, folder / "smartcut")
+                item.method = (f"smartcut: {stats['encoded_seconds']:.1f}s encoded, "
+                               f"{stats['copied_seconds']:.1f}s copied")
+                print("[SMARTCUT]", item.video_id, item.method, flush=True)
+                shutil.rmtree(folder / "smartcut", ignore_errors=True)
+                self._finish(item, folder, hls, output)
+                return
+            except Exception as exc:
+                print("[SMARTCUT FALLBACK]", item.video_id, str(exc)[:400], flush=True)
+                shutil.rmtree(folder / "smartcut", ignore_errors=True)
+                for old in hls.glob('part_*.ts'):
+                    old.unlink(missing_ok=True)
+                output.unlink(missing_ok=True)
         if copy_ok:
             item.method = "copy"
             cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(source),
@@ -374,7 +392,7 @@ class Service:
 
     def status(self):
         with self.lock:
-            return {"version": "0.2.0", "current": self.current, "pending_order": list(self.order),
+            return {"version": "0.2.1", "current": self.current, "pending_order": list(self.order),
                     "cache_bytes": sum(it.bytes for it in self.items.values()), "cache_limit_bytes": self.limit,
                     "items": {k: {"state": v.state, "title": v.title, "segments": len(v.segments),
                                   "method": v.method, "error": v.error} for k, v in self.items.items()}}

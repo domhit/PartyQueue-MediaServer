@@ -15,3 +15,10 @@
 
 - Original experimental dynamic HLS stream and terminal URL queue.
 - Demonstrated three videos in order on Xiaomi Android TV via VLC.
+
+## 0.2.1 (experimental SmartCut)
+
+- Keyframe-aware SponsorBlock cut planning: reencode short cut-boundary GOPs with libx264; stream-copy the intact interior H.264/AAC portions.
+- FFmpeg concat remux to HLS and full decode validation; automatic fallback to the v0.2 full-transcode path if SmartCut fails.
+- Fix missing `chapters: null` metadata (`NoneType` error).
+- Add SmartCut unit test and local synthetic media test.

@@ -36,3 +36,11 @@ class PlaylistTests(unittest.TestCase):
             self.assertIn('#EXT-X-DISCONTINUITY\n', text)
             self.assertIn('#EXT-X-MEDIA-SEQUENCE:0', text)
             self.assertIn('seg_00000002.ts', text)
+
+class SmartCutTests(unittest.TestCase):
+    def test_plan_parts(self):
+        from pqms.smartcut import plan_parts
+        p = plan_parts([(0, 9.2), (11.3, 20)], [0,2,4,6,8,10,12,14,16,18,20])
+        self.assertTrue(any(not encoded for _,_,encoded in p))
+        self.assertTrue(any(encoded for _,_,encoded in p))
+        self.assertAlmostEqual(sum(b-a for a,b,_ in p), 17.9)
