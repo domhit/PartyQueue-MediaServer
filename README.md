@@ -1,134 +1,66 @@
-# PartyQueue MediaServer v0.2.0
+# PartyQueue MediaServer v0.2.2
 
-Independent experimental HLS streaming service, intended for future integration with the existing PartyQueue backend. **This is not a replacement for PartyQueue or SmartTube.** The backend remains responsible for votes, requests, order, repeat prevention, and next-title selection.
+Experimental, independent YouTube-to-HLS media service. This is a **full standalone project**, not a patch. The existing PartyQueue backend remains the only authority for votes, requests, order and repeat prevention. The console order is **test-only**.
 
-## What's new since v0.1.0
+## Changes in v0.2.2
 
-- Modular Python package with a separate media preparation/cache engine and HTTP delivery.
-- yt-dlp format preference: **up to 1080p H.264 + AAC**, fallback to other available formats.
-- FFmpeg **stream copy** for compatible H.264/AAC sources without SponsorBlock cuts; software encoding only when necessary.
-- Optional `--encoder qsv` or `--encoder vaapi` for experimental Intel hardware encoding, with software fallback on encoder failure.
-- SponsorBlock ranges requested as metadata (`--sponsorblock-mark all`) and converted to retained time intervals. The original media is not permanently modified; cuts are applied during segment preparation.
-- Cache entries are keyed by YouTube video ID, independent of test playback order. Reordering does not discard prepared segments.
-- Cache size limit and eviction of lower-priority prepared titles. Played titles are removed.
-- HLS playlist and read-only JSON readiness status. Multiple VLC clients can connect.
-- Unit tests for YouTube URL validation and SponsorBlock range handling.
+- Per-video HLS diagnostics: minimum, mean and maximum segment duration, number of segments over 4 seconds, segment names/durations and within-segment DTS regressions.
+- Diagnostics appear in `[HLS DIAGNOSTICS]` log output and in `/status` under each video's `diagnostics` field.
+- The diagnostics are read-only and never block preparation if ffprobe fails.
+- Preserves experimental SmartCut: copies keyframe-aligned H.264/AAC ranges, encodes short SponsorBlock cut boundaries with `libx264`, validates the result and falls back to full transcoding on failure.
+- Fixes missing `chapters: null` metadata.
+- Preserves 1080p format preference, optional QSV/VAAPI encoding, cached segments and multi-client HLS delivery.
 
-## Requirements
+## Windows setup
 
-- Python 3.10+ (tested syntax and unit tests on Linux/Python; Windows runtime requires local validation)
-- `yt-dlp`, `ffmpeg`, `ffprobe` on PATH
-- An HLS player such as VLC
-
-No external Python dependencies are required.
-
-## Start on Windows (PowerShell)
-
-From the extracted project directory:
-
-```powershell
-py -m pip install -e .
-partyqueue-mediaserver --cache-gb 4 `
-  "https://www.youtube.com/watch?v=jRGrNDV2mKc" `
-  "https://www.youtube.com/watch?v=FdBqOCS8LmM"
-```
-
-Alternative without installation:
-
-```powershell
-$env:PYTHONPATH = "$PWD\src"
-py -m pqms.cli "https://www.youtube.com/watch?v=jRGrNDV2mKc"
-```
-
-In VLC on the Xiaomi, open:
-
-```text
-http://LAPTOP-IP:8090/live.m3u8
-```
-
-Replace `LAPTOP-IP` with the Windows computer's LAN IP. Restrict firewall access to your trusted LAN. The URL may return HTTP 503 until the first title is ready.
-
-While running, use the terminal:
-
-- Paste a YouTube watch URL to add a test title.
-- `status` shows preparation status, stream method, cache use and pending order.
-- `order VIDEO_ID,VIDEO_ID` reorders **all pending IDs**, excluding the currently playing title.
-- `quit` stops the service.
-
-Status API: `http://LAPTOP-IP:8090/status` (read-only). There is **no PartyQueue REST integration yet**.
-
-## Hardware encoding
-
-Default `--encoder auto` currently uses software encoding for incompatible formats, and `-c copy` for compatible sources. For experimental Intel Quick Sync on Windows:
-
-```powershell
-partyqueue-mediaserver --encoder qsv "https://www.youtube.com/watch?v=jRGrNDV2mKc"
-```
-
-For Linux with a working `/dev/dri/renderD128` VAAPI device:
-
-```bash
-partyqueue-mediaserver --encoder vaapi 'https://www.youtube.com/watch?v=jRGrNDV2mKc'
-```
-
-Hardware acceleration is **not guaranteed** merely because FFmpeg lists an encoder. Check actual driver support, performance, and image output. A failed hardware encoding attempt retries with `libx264`. The H.264/AAC stream-copy path does not need Quick Sync.
-
-## Cache behavior
-
-By default, data is written to the operating system's **temporary directory on disk**. This is **not RAM-only**. To use an existing Windows RAM disk or Linux tmpfs:
-
-```powershell
-partyqueue-mediaserver --cache R:\partyqueue --cache-gb 4 "https://www.youtube.com/watch?v=jRGrNDV2mKc"
-```
-
-The directory must already exist. The cache limit controls retained prepared segment data; it is **not a strict bound on in-progress downloads, FFmpeg temporary output, or the live window**. For production, a filesystem quota/container memory limit and disk-free checks will be needed.
-
-The media source file is deleted after successful HLS preparation; prepared segments remain cached until played or evicted. Incomplete/failed downloads and stopped sessions can leave temporary data. The service prints its cache path for manual cleanup after stopping.
-
-## SponsorBlock
-
-The server reads SponsorBlock chapter metadata through yt-dlp and prepares a virtual playback timeline. Default excluded categories: `sponsor`, `selfpromo`, `interaction`, `music_offtopic`, `intro`, `outro`. Precise cuts require transcoding, since arbitrary time boundaries are not necessarily keyframes. Disable with `--no-sponsorblock`.
-
-Note: Category metadata depends on the current yt-dlp/YouTube response. Check the output with real videos; the presence and accuracy of SponsorBlock annotations are not guaranteed.
-
-## Known limitations and safety
-
-- **Preparation is still whole-title, not incremental.** A video becomes `READY_FULL` only after its complete download and segmentation. This is an architectural v0.2 step, not yet the final segment-by-segment prefetch design.
-- One preparation worker; background download/encode may take time. The playback worker skips titles that are not ready, but if none is ready the live feed can stall. A production PartyQueue adapter must provide a ready fallback before the current title ends.
-- The test console order is not a voting/queue system. It exists solely to exercise the future adapter boundary.
-- Per-title HLS discontinuities may produce a short black frame or audio gap. The goal is <1 second, **not yet a verified guarantee**.
-- No synchronized clock or drift correction, no audio-only output, no local media source, and no Docker/LXC deployment yet.
-- No authentication, TLS or rate limiting. Bind only to a trusted LAN. **Never expose this test service to the internet.**
-- Cache eviction currently discards the farthest prepared title when over limit; it will be re-prepared when needed in a future iteration. Do not rely on unlimited cache.
-- HLS segment length is a target (2 seconds); in copy mode it depends on source keyframes.
-- Only process media you have the rights and permission to access; respect source terms. Do not commit signed media URLs, cookies or downloaded media.
-
-## Development and tests
-
-```powershell
-py -m unittest discover -s tests -v
-```
-
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ROADMAP.md](docs/ROADMAP.md), and [CHANGELOG.md](CHANGELOG.md).
-
-### Optional launcher without pip installation
-
-From PowerShell in the extracted folder:
+Requires Python 3.10+, `ffmpeg`, `ffprobe`, `yt-dlp` on PATH. No external Python packages required. On the **Python test PC**, from the extracted project root:
 
 ```powershell
 .\start_windows.ps1
 ```
 
-This uses the two sample URLs and the system temporary directory. To select an existing RAM disk:
+If PowerShell execution policy blocks unsigned scripts, run Python directly:
 
 ```powershell
-.\start_windows.ps1 -Cache 'R:\partyqueue' -Encoder qsv
+$env:PYTHONPATH = "$PWD\src"
+python -m pqms.cli "https://www.youtube.com/watch?v=jRGrNDV2mKc"
 ```
 
-## Experimental SmartCut update (v0.2.1)
+Open VLC on Xiaomi Android TV: `http://LAPTOP-IP:8090/live.m3u8` (replace LAPTOP-IP with your LAN address). Initially HTTP 503 is expected until the first title is ready. Console commands: paste a YouTube watch URL, `status`, `order ID,ID,...`, or `quit`.
 
-For H.264/AAC sources with SponsorBlock cuts, the server now **attempts** to encode only the short pieces surrounding cut boundaries and to stream-copy the intact keyframe-aligned interiors. It uses `ffprobe` to find keyframes, FFmpeg to produce short MPEG-TS pieces, and the concat demuxer to generate the HLS output. The log shows `[SMARTCUT]` with encoded and copied seconds, or `[SMARTCUT FALLBACK]` if the optimized path fails.
+Tests (on the Python PC):
 
-This is experimental: concatenating original H.264 and libx264-produced GOPs can cause codec-parameter transitions, timestamp discontinuities, frame loss or player-specific glitches. FFmpeg decode validation is performed, but **VLC/Android TV visual and audio verification remains essential**. On failure, the original full-transcode path is used. Non-H.264/AAC input continues through the full-transcode path. SmartCut currently uses software libx264 at the boundaries even when QSV/VAAPI is selected; hardware encoding remains available for full-transcode fallback.
+```powershell
+python -m unittest discover -s tests -v
+```
 
-For the first validation, compare a video with SponsorBlock cuts against `--no-sponsorblock` and check both cut boundaries and the final duration. A fully working SmartCut is not yet a guarantee of frame-accurate, glitch-free transitions.
+## Diagnostic output
+
+Look for `[HLS DIAGNOSTICS]` after `[SMARTCUT]` / `[PREPARE]`. For each title the JSON includes:
+
+- `segments`, `duration_seconds`, `min_seconds`, `mean_seconds`, `max_seconds`
+- `over_4s`, `over_threshold` with segment names and lengths
+- `timestamp_warnings` for within-segment DTS regressions
+
+Long segments are **not proof** of an audio dropout. DTS checks do not diagnose every possible PTS issue or cross-segment discontinuity. Compare the reported segments with repeatable VLC dropouts. In copy mode HLS segments may be longer than the requested two seconds because the original keyframes are far apart.
+
+## Hardware encode/decode
+
+- `copy`: no video encoding or decoding.
+- `smartcut`: unchanged GOPs copied, boundary pieces encoded with **software `libx264`**.
+- `libx264`: software encoding.
+- `h264_qsv`: Intel Quick Sync encoder requested (`-Encoder qsv` in `start_windows.ps1`).
+- `h264_vaapi`: Linux VAAPI encoder requested (requires `/dev/dri/renderD128`).
+- `libx264 fallback`: hardware encoding failed, software used.
+
+A selected hardware encoder does **not** prove hardware decoding; the current pipeline does not explicitly configure hardware decoding. Check Windows Task Manager > GPU > Video Encode/Decode or, later on Proxmox, `intel_gpu_top` and `vainfo`. Stream copy is preferable to either encoder when compatible.
+
+## Cache and deployment limitations
+
+Default cache uses the Windows temporary **disk**, not RAM. Use `--cache` with an existing RAM disk or Linux tmpfs. The `--cache-gb` limit applies to prepared cached segments, not transient downloads or live segments. Temporary directories may need manual cleanup after stopping.
+
+Preparation remains whole-title. There is no partial-ready segment scheduling, bounded in-progress download memory, client clock synchronization, audio-only output, Docker/LXC package, or real PartyQueue adapter yet. The live stream may pause if no prepared title is available. HLS discontinuities may produce short black frames or audio gaps.
+
+**LAN only:** no authentication, TLS or rate limiting. Do not expose port 8090 to the internet. Use only media you are permitted to access and process.
+
+See `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, and `CHANGELOG.md`.

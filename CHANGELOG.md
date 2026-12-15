@@ -1,24 +1,17 @@
 # Changelog
 
-## 0.2.0 (development prototype)
+## v0.2.2 (experimental)
+- Read-only HLS segment length and DTS diagnostic reporting, also exposed through `/status`.
+- Full standalone package with README and tests.
+- SmartCut and `chapters: null` fix retained.
 
-- Modular Python service with isolated media preparation and HTTP delivery.
-- 1080p H.264/AAC preferred formats, stream-copy for compatible sources.
-- Optional QSV/VAAPI encoding with software fallback.
-- SponsorBlock time-range processing and virtual retained timeline.
-- Per-video segment cache and basic eviction, read-only status endpoint.
-- Unit tests, architecture and roadmap documentation.
+## v0.2.1
+- Keyframe-aware SmartCut with encoded cut boundaries and copied interior ranges.
+- Software fallback on invalid SmartCut output.
+- Missing SponsorBlock chapter metadata fix.
 
-**Not yet tested end-to-end on the user's Windows/Android TV environment.**
+## v0.2.0
+- Modular resolver/preparation/cache and HLS service; 1080p preference, stream-copy, optional QSV/VAAPI, SponsorBlock time ranges.
 
-## 0.1.0
-
-- Original experimental dynamic HLS stream and terminal URL queue.
-- Demonstrated three videos in order on Xiaomi Android TV via VLC.
-
-## 0.2.1 (experimental SmartCut)
-
-- Keyframe-aware SponsorBlock cut planning: reencode short cut-boundary GOPs with libx264; stream-copy the intact interior H.264/AAC portions.
-- FFmpeg concat remux to HLS and full decode validation; automatic fallback to the v0.2 full-transcode path if SmartCut fails.
-- Fix missing `chapters: null` metadata (`NoneType` error).
-- Add SmartCut unit test and local synthetic media test.
+## v0.1.0
+- Dynamic HLS proof of concept; VLC playback on Xiaomi Android TV.

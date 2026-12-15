@@ -1,9 +1,8 @@
 # Roadmap
 
-- **v0.1.0:** First dynamic HLS PoC, three-title VLC test on Xiaomi.
-- **v0.2.0:** Modular media/cache/stream service, 1080p preference, stream-copy, optional hardware encode, SponsorBlock virtual cut ranges, readiness API, unit tests.
-- **Next:** Incremental source/segment preparation; readiness based on 15+ seconds playable ahead; bounded RAM cache including in-progress downloads; dynamic queue snapshot adapter from existing PartyQueue.
-- **Next:** Two-TV synchronization measurement and playback-clock design; evaluate Media3/ExoPlayer client against VLC.
-- **Later:** Docker/LXC with Intel VAAPI/QSV and tmpfs, parallel audio-only output, optional local videos and FLAC/MP3 visualizations.
-
-Release gate before calling the system production-ready: continuous multi-hour playback, no queue reorder interruptions, <1 second measured transition gaps across mixed frame rates/codecs, no unbounded cache growth, no regression to PartyQueue v4.5.1 or SmartTube v1.1.0, and verified audio/video synchronization on actual devices.
+- v0.2.2: Instrument HLS segment lengths and timestamp anomalies, preserve SmartCut and 1080p.
+- Next: Investigate long keyframe intervals and reproducible audio dropouts before changing the muxer.
+- Next: Incremental source download/segmentation, partial readiness and bounded RAM cache.
+- Next: Adapter to existing PartyQueue's queue snapshot/readiness decisions, never interrupt current video and never wait for unready next title.
+- Next: Two-TV synchronization measurement and Media3/ExoPlayer client evaluation.
+- Later: Docker/LXC on Proxmox J4125, Quick Sync/VAAPI benchmarking, audio-only stream and optional local media.

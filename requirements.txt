@@ -1,1 +1,1 @@
-# No third-party Python dependencies. Requires ffmpeg, ffprobe and yt-dlp binaries.
+# No third-party Python modules. External binaries: ffmpeg, ffprobe, yt-dlp.
