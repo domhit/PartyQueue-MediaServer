@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit,parse_qs
 from .encoding import retained_ranges
 from .incremental import encode_incrementally
+from .cache import usage, evict_to_budget
 
 
 def video_id(url):
@@ -60,7 +61,7 @@ class Service:
         self.limit=int(cache_gb*1024**3);self.window=window;self.encoder=encoder;self.sponsor=sponsor
         self.lock=threading.RLock();self.items={};self.order=[];self.current=None;self.selected=None
         self.live=deque();self.sequence=0;self.discontinuities_before=0;self.started=False;self.running=True
-        self.todo=queue.Queue();self.scheduled=set()
+        self.todo=queue.Queue();self.scheduled=set();self.cache_warning=False
         threading.Thread(target=self._prep_loop,daemon=True).start()
         threading.Thread(target=self._play_loop,daemon=True).start()
 
@@ -71,7 +72,7 @@ class Service:
             item=self.items[ident]
             if item.state=='PLAYED':return ident
             if ident not in self.order and ident!=self.current:self.order.append(ident)
-            if item.state in ('QUEUED','FAILED') and ident not in self.scheduled:
+            if item.state in ('QUEUED','FAILED','EVICTED') and ident not in self.scheduled:
                 item.state='PENDING';self.scheduled.add(ident);self.todo.put(ident)
         return ident
 
@@ -84,7 +85,15 @@ class Service:
         while self.running:
             try:ident=self.todo.get(timeout=.3)
             except queue.Empty:continue
-            try:self._prepare(self.items[ident])
+            try:
+                # Proactive eviction before the next download. In-flight writers
+                # remain protected; the external RAM-disk quota is the hard bound.
+                self.evict()
+                with self.lock:
+                    stats=usage(self.root,self.limit)
+                    if stats['remaining_budget_bytes']<min(128*1024*1024,self.limit//4):
+                        raise RuntimeError('Cache budget exhausted; no safe eviction available')
+                self._prepare(self.items[ident])
             except Exception as exc:
                 with self.lock:self.items[ident].state='FAILED';self.items[ident].error=str(exc)
                 print('[FAILED]',ident,str(exc),flush=True)
@@ -135,13 +144,12 @@ class Service:
 
     def evict(self):
         with self.lock:
-            def used():return sum(x.bytes for x in self.items.values())
-            candidates=[x for x in self.items.values() if x.state=='READY_FULL' and x.ident not in (self.current,self.selected)]
-            candidates.sort(key=lambda x:self.order.index(x.ident) if x.ident in self.order else 99999,reverse=True)
-            for item in candidates:
-                if used()<=self.limit:break
-                if item.folder and item.complete:shutil.rmtree(item.folder,ignore_errors=True)
-                item.segments=[];item.bytes=0;item.state='QUEUED'
+            removed=evict_to_budget(self.root,self.limit,self.items,self.order,self.current,self.selected)
+            if removed:print('[CACHE EVICT]',','.join(removed),flush=True)
+            stats=usage(self.root,self.limit)
+            if stats['over_budget']:
+                print('[CACHE PRESSURE] In-flight/active media protected; use a quota-limited RAM disk for hard enforcement',flush=True)
+            return stats
 
     def _play_loop(self):
         while self.running:
@@ -193,7 +201,8 @@ class Service:
 
     def status(self):
         with self.lock:
-            return {'version':'0.3.0','current':self.current,'pending_order':list(self.order),
+            cache_stats=usage(self.root,self.limit)
+            return {'version':'0.3.1','cache':cache_stats,'current':self.current,'pending_order':list(self.order),
                     'cache_bytes':sum(x.bytes for x in self.items.values()),'cache_limit_bytes':self.limit,
                     'items':{k:{'state':v.state,'title':v.title,'method':v.method,'encoding':v.encoding,
                                 'segments':len(v.segments),'prepared_seconds':round(v.prepared_seconds,2),

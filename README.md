@@ -1,4 +1,4 @@
-# PartyQueue MediaServer v0.2.3
+# PartyQueue MediaServer v0.3.1
 
 **Experimental full-encoding HLS pipeline.** Independent from the existing PartyQueue backend. No second voting/guest queue is implemented; the terminal order is only a test fixture.
 
@@ -84,3 +84,22 @@ The **source is still fully downloaded first**, but FFmpeg now prepares HLS segm
 The 0.2.4 QSV/VAAPI/software selection, two-second GOP controls and strict maximum four-second HLS segment validation remain. A hardware encoder can fall back to software **before** partial segments are published. After partial publication, an encoder failure cannot safely replace already played data; it is reported as a failure instead. This is a prototype, not a guarantee of uninterrupted playback if encoding falls behind the player.
 
 **Limitations:** YouTube download is not yet streaming/partial. In-progress downloads and encoding output are not covered by a hard RAM quota. Preparation currently uses one worker. The console order remains only a test fixture, not the actual PartyQueue integration. Future versions must introduce a readiness-aware PartyQueue adapter, strict cache limits, parallel preparation and a no-wait ready fallback. This release is intended for testing on the i7 PC, not deployment next to OPNsense yet.
+
+
+## v0.3.1: RAM-first cache management (experimental)
+
+The server now accounts for **all files** in its cache directory (source downloads, FFmpeg output, prepared HLS segments, and the rolling live window). `/status` exposes `cache.used_bytes`, `limit_bytes`, `remaining_budget_bytes`, `filesystem_free_bytes`, and `over_budget`.
+
+Before starting a new download, the server evicts completed, non-playing titles when over budget. It prefers non-queue items, then the most distant pending titles. The current title, selected next title, and any partially prepared or in-progress item are **never evicted**. Played media is removed when no longer in use. The local console order remains only a test fixture, not PartyQueue voting.
+
+**Important distinction:** `--cache-gb` is an *advisory software budget*, not a hard memory or disk quota. An in-progress yt-dlp download or FFmpeg job can temporarily exceed it. For an actual hard RAM cap, use a **pre-existing quota-limited RAM disk on Windows or `tmpfs` on Linux** and point `--cache` at it. The application does not create a RAM disk and does not disable OS swap. The cache is still disk-backed by default.
+
+Windows PowerShell, with an existing RAM disk mounted at `R:`:
+
+```powershell
+.\start_windows.ps1 -Cache 'R:\partyqueue' -CacheGB 4 -Encoder qsv
+```
+
+For Proxmox Linux LXC/Docker, use a 4-8 GiB tmpfs mount and separate CPU/memory constraints so OPNsense is protected. Do not run the production service until the filesystem-full and memory-pressure behavior is tested.
+
+**Still pending:** partial YouTube source download (currently complete first), concurrent download/encoding workers, guaranteed uninterrupted fallback when no prepared title is ready, actual PartyQueue adapter, synchronization and audio-only output.

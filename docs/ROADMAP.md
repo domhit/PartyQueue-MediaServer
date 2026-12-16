@@ -10,3 +10,5 @@
 - v0.2.4: validate hardware HLS output on Xiaomi; compare QSV versus software fallback and measure segment lengths.
 
 - v0.3.0: partial HLS readiness from a fully downloaded source. Next: bounded RAM cache, partial source download, queue-snapshot integration and multi-client sync.
+
+- v0.3.1: RAM-first cache accounting and safe eviction. Next: strict pressure handling for running jobs, partial source download, concurrent preparation, and PartyQueue readiness adapter.

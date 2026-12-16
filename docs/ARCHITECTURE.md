@@ -10,3 +10,6 @@ Deployment target: Proxmox J4125, Linux Docker or LXC with Intel media device ac
 
 
 v0.3.0 separates complete source download from incremental encoding. Completed HLS segments can be played once 15 seconds are ready; encoding continues in the background. The cache is still disk-backed by default, and source downloads are not incremental.
+
+
+v0.3.1: cache accounting covers the entire cache root, including source downloads and in-progress output. Eviction only targets READY_FULL items not currently playing/selected; partial or in-progress media is protected. The software budget is advisory; a quota-limited RAM disk/tmpfs is required to bound real writes.

@@ -24,7 +24,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=='/status':super().log_message(fmt,*args)
 
 def main():
-    p=argparse.ArgumentParser(description='PartyQueue MediaServer 0.3.0 full hardware encoding')
+    p=argparse.ArgumentParser(description='PartyQueue MediaServer 0.3.1 full hardware encoding')
     p.add_argument('--port',type=int,default=8090);p.add_argument('--bind',default='0.0.0.0')
     p.add_argument('--cache');p.add_argument('--cache-gb',type=float,default=4);p.add_argument('--window',type=int,default=30)
     p.add_argument('--encoder',choices=['auto','software','qsv','vaapi'],default='auto')

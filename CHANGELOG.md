@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.3.1 (experimental)
+- Whole-cache filesystem accounting, including downloads and live segments.
+- Safe eviction of completed low-priority cached titles; protect active/partial items.
+- Cache pressure reporting through `/status` and log.
+- Document RAM disk/tmpfs requirement for a hard storage limit.
+
+
 ## v0.3.0 (experimental)
 - Incremental HLS encoding and READY_PARTIAL after 15 seconds of prepared media.
 - Continue appending segments while playback runs.
