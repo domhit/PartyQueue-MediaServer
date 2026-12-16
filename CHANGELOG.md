@@ -1,17 +1,20 @@
 # Changelog
 
-## v0.2.2 (experimental)
-- Read-only HLS segment length and DTS diagnostic reporting, also exposed through `/status`.
-- Full standalone package with README and tests.
-- SmartCut and `chapters: null` fix retained.
+## v0.2.3 (experimental)
+- Full H.264/AAC re-encoding pipeline by default, replacing SmartCut and stream copy.
+- Intel QSV/VAAPI real self-test, software fallback and encoding telemetry.
+- Two-second keyframe forcing and frame-rate-aware GOP.
+- SponsorBlock virtual cuts, continuous timeline and existing HLS diagnostics.
+- Hardware decoding not yet enabled; still needs performance validation on J4125.
+
+## v0.2.2
+- HLS segment length and DTS diagnostics.
 
 ## v0.2.1
-- Keyframe-aware SmartCut with encoded cut boundaries and copied interior ranges.
-- Software fallback on invalid SmartCut output.
-- Missing SponsorBlock chapter metadata fix.
+- Experimental SmartCut, `chapters: null` fix.
 
 ## v0.2.0
-- Modular resolver/preparation/cache and HLS service; 1080p preference, stream-copy, optional QSV/VAAPI, SponsorBlock time ranges.
+- Modular resolver/cache/stream service, 1080p preference, SponsorBlock time ranges.
 
 ## v0.1.0
-- Dynamic HLS proof of concept; VLC playback on Xiaomi Android TV.
+- Dynamic HLS PoC with VLC on Xiaomi Android TV.

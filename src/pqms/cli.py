@@ -1,41 +1,32 @@
-"""LAN-only HLS and read-only diagnostics interface."""
-import argparse
-from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
-import json
+import argparse,json,shutil,tempfile,threading
 from pathlib import Path
-import shutil
-import tempfile
-import threading
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.parse import urlsplit
 from .core import Service
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        svc=self.server.service
-        path=urlsplit(self.path).path
+        svc=self.server.service;path=urlsplit(self.path).path
         if path=='/live.m3u8':
             if not svc.started:self.send_error(503,'Preparing stream');return
             data,mime=svc.playlist(),'application/vnd.apple.mpegurl'
-        elif path=='/status':
-            data,mime=json.dumps(svc.status(),ensure_ascii=False).encode(),'application/json'
+        elif path=='/status':data,mime=json.dumps(svc.status(),ensure_ascii=False).encode(),'application/json'
         elif path.startswith('/seg_') and path.endswith('.ts') and path[5:-3].isdigit():
             file=svc.live_root/path.lstrip('/')
             if not file.is_file():self.send_error(404);return
             data,mime=file.read_bytes(),'video/mp2t'
         else:self.send_error(404);return
-        self.send_response(200);self.send_header('Content-Type',mime)
-        self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(data)))
-        self.end_headers()
+        self.send_response(200);self.send_header('Content-Type',mime);self.send_header('Cache-Control','no-store')
+        self.send_header('Content-Length',str(len(data)));self.end_headers()
         try:self.wfile.write(data)
         except (BrokenPipeError,ConnectionResetError):pass
     def log_message(self,fmt,*args):
         if self.path=='/status':super().log_message(fmt,*args)
 
 def main():
-    p=argparse.ArgumentParser(description='PartyQueue MediaServer 0.2.2 experimental HLS')
+    p=argparse.ArgumentParser(description='PartyQueue MediaServer 0.2.3 full hardware encoding')
     p.add_argument('--port',type=int,default=8090);p.add_argument('--bind',default='0.0.0.0')
-    p.add_argument('--cache');p.add_argument('--cache-gb',type=float,default=4)
-    p.add_argument('--window',type=int,default=30)
+    p.add_argument('--cache');p.add_argument('--cache-gb',type=float,default=4);p.add_argument('--window',type=int,default=30)
     p.add_argument('--encoder',choices=['auto','software','qsv','vaapi'],default='auto')
     p.add_argument('--no-sponsorblock',action='store_true');p.add_argument('urls',nargs='*')
     args=p.parse_args()
@@ -44,7 +35,7 @@ def main():
         if not shutil.which(binary):p.error(binary+' not found in PATH')
     base=Path(args.cache) if args.cache else Path(tempfile.gettempdir())
     if not base.is_dir():p.error('Cache directory must exist')
-    root=Path(tempfile.mkdtemp(prefix='partyqueue_v022_',dir=base))
+    root=Path(tempfile.mkdtemp(prefix='partyqueue_v023_',dir=base))
     svc=Service(root,args.cache_gb,args.window,args.encoder,not args.no_sponsorblock)
     for url in args.urls:
         try:svc.add(url)
@@ -66,7 +57,5 @@ def main():
                 except ValueError as exc:print('[INVALID]',exc)
     except (KeyboardInterrupt,EOFError):pass
     finally:
-        svc.running=False;server.shutdown()
-        print('Stopped. Remove temporary cache manually after all workers exit:',root)
-
+        svc.running=False;server.shutdown();print('Stopped; clean temp cache after workers exit:',root)
 if __name__=='__main__':main()

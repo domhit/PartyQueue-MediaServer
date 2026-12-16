@@ -1,66 +1,70 @@
-# PartyQueue MediaServer v0.2.2
+# PartyQueue MediaServer v0.2.3
 
-Experimental, independent YouTube-to-HLS media service. This is a **full standalone project**, not a patch. The existing PartyQueue backend remains the only authority for votes, requests, order and repeat prevention. The console order is **test-only**.
+**Experimental full-encoding HLS pipeline.** Independent from the existing PartyQueue backend. No second voting/guest queue is implemented; the terminal order is only a test fixture.
 
-## Changes in v0.2.2
+## New in 0.2.3
 
-- Per-video HLS diagnostics: minimum, mean and maximum segment duration, number of segments over 4 seconds, segment names/durations and within-segment DTS regressions.
-- Diagnostics appear in `[HLS DIAGNOSTICS]` log output and in `/status` under each video's `diagnostics` field.
-- The diagnostics are read-only and never block preparation if ffprobe fails.
-- Preserves experimental SmartCut: copies keyframe-aligned H.264/AAC ranges, encodes short SponsorBlock cut boundaries with `libx264`, validates the result and falls back to full transcoding on failure.
-- Fixes missing `chapters: null` metadata.
-- Preserves 1080p format preference, optional QSV/VAAPI encoding, cached segments and multi-client HLS delivery.
+- Every title is decoded and **fully encoded to H.264/AAC**, even if YouTube supplies H.264. SmartCut/stream-copy are no longer the default pipeline.
+- `auto` tries a real Intel hardware encoder self-test: QSV on Windows, VAAPI then QSV on Linux. If unavailable or the actual encoding fails, software `libx264` is used.
+- SponsorBlock ranges are removed by FFmpeg trim/concat filters, followed by a continuous output timeline.
+- Preserve source frame rate (CFR normalization) and source resolution (1080p preferred; no upscaling).
+- Force keyframes at 2-second intervals and configure the GOP according to frame rate, aiming for 2-second HLS segments.
+- Encoding telemetry: encoder, hardware encoding true/false, hardware decoding false, source codecs, fps, GOP and elapsed encoding time.
+- Retain segment duration diagnostics and status endpoint.
 
-## Windows setup
+**Important:** Hardware *encoding* is implemented. Hardware *decoding* is **not yet enabled** because FFmpeg trim/concat filters run in system memory. This is explicitly reported as `hardware_decoding: false`. On a J4125, decoding VP9 in software may still be a bottleneck; this requires benchmarking and a later optimized filter path.
 
-Requires Python 3.10+, `ffmpeg`, `ffprobe`, `yt-dlp` on PATH. No external Python packages required. On the **Python test PC**, from the extracted project root:
+## Requirements
+
+Python 3.10+, `yt-dlp`, `ffmpeg` and `ffprobe` in PATH. No Python dependencies. Windows PowerShell 5.1 is supported for the launcher.
+
+From the extracted project root on the Python test PC:
 
 ```powershell
 .\start_windows.ps1
 ```
 
-If PowerShell execution policy blocks unsigned scripts, run Python directly:
+Explicit QSV:
+
+```powershell
+.\start_windows.ps1 -Encoder qsv
+```
+
+Software baseline:
+
+```powershell
+.\start_windows.ps1 -Encoder software
+```
+
+If unsigned PowerShell scripts are blocked, run directly:
 
 ```powershell
 $env:PYTHONPATH = "$PWD\src"
-python -m pqms.cli "https://www.youtube.com/watch?v=jRGrNDV2mKc"
+python -m pqms.cli --encoder auto "https://www.youtube.com/watch?v=jRGrNDV2mKc"
 ```
 
-Open VLC on Xiaomi Android TV: `http://LAPTOP-IP:8090/live.m3u8` (replace LAPTOP-IP with your LAN address). Initially HTTP 503 is expected until the first title is ready. Console commands: paste a YouTube watch URL, `status`, `order ID,ID,...`, or `quit`.
+In VLC on Xiaomi Android TV open `http://LAPTOP-IP:8090/live.m3u8`. Replace `LAPTOP-IP` with the laptop LAN IP. HTTP 503 until the first title is ready is expected. Terminal commands: YouTube URL, `status`, `order ID,ID,...`, `quit`.
 
-Tests (on the Python PC):
+## How to interpret logs
+
+`[ENCODING]` includes `encoder: h264_qsv` or `h264_vaapi` and `hardware_encoding: true` if the hardware encode completed and output passed FFmpeg decoding validation. `libx264` means software. A `[HARDWARE FALLBACK]` message means a failed hardware encode was retried in software. The real self-test checks functionality, not just the encoder list.
+
+`[HLS DIAGNOSTICS]` includes `segments`, `min_seconds`, `mean_seconds`, `max_seconds`, `over_4s` and `long_segments`. Target: mean near 2 seconds, **zero segments over 4 seconds**. This does not by itself prove absence of audio glitches; VLC playback must still be tested.
+
+For Windows hardware activity, use Task Manager > Performance > GPU > Video Encode and Video Decode. Expect Video Encode activity during QSV; Video Decode is not guaranteed because decoding is currently software. Stream-copy and SmartCut are deliberately not used by this version.
+
+## Storage and limitations
+
+The default cache is the Windows temp **disk**, not RAM. An existing RAM disk can be specified using `--cache` (or `-Cache` in the launcher). Cache size only limits retained prepared segments, not in-progress downloads. Complete titles are still prepared before playback, so partial-ready prefetching is not yet implemented.
+
+The server is LAN-only and unauthenticated: do not expose port 8090 to the internet. Temporary media directories may need manual cleanup after exit. HLS discontinuities remain at title changes; brief transitions are possible. There is no clock synchronization, audio-only output, Docker/LXC deployment, or PartyQueue adapter yet.
+
+The package is built from the prior conversational project structure because the live GitHub `develop` branch was not accessible from the build environment. Review the Git diff before committing to avoid overwriting unrelated local changes.
+
+## Tests
 
 ```powershell
 python -m unittest discover -s tests -v
 ```
 
-## Diagnostic output
-
-Look for `[HLS DIAGNOSTICS]` after `[SMARTCUT]` / `[PREPARE]`. For each title the JSON includes:
-
-- `segments`, `duration_seconds`, `min_seconds`, `mean_seconds`, `max_seconds`
-- `over_4s`, `over_threshold` with segment names and lengths
-- `timestamp_warnings` for within-segment DTS regressions
-
-Long segments are **not proof** of an audio dropout. DTS checks do not diagnose every possible PTS issue or cross-segment discontinuity. Compare the reported segments with repeatable VLC dropouts. In copy mode HLS segments may be longer than the requested two seconds because the original keyframes are far apart.
-
-## Hardware encode/decode
-
-- `copy`: no video encoding or decoding.
-- `smartcut`: unchanged GOPs copied, boundary pieces encoded with **software `libx264`**.
-- `libx264`: software encoding.
-- `h264_qsv`: Intel Quick Sync encoder requested (`-Encoder qsv` in `start_windows.ps1`).
-- `h264_vaapi`: Linux VAAPI encoder requested (requires `/dev/dri/renderD128`).
-- `libx264 fallback`: hardware encoding failed, software used.
-
-A selected hardware encoder does **not** prove hardware decoding; the current pipeline does not explicitly configure hardware decoding. Check Windows Task Manager > GPU > Video Encode/Decode or, later on Proxmox, `intel_gpu_top` and `vainfo`. Stream copy is preferable to either encoder when compatible.
-
-## Cache and deployment limitations
-
-Default cache uses the Windows temporary **disk**, not RAM. Use `--cache` with an existing RAM disk or Linux tmpfs. The `--cache-gb` limit applies to prepared cached segments, not transient downloads or live segments. Temporary directories may need manual cleanup after stopping.
-
-Preparation remains whole-title. There is no partial-ready segment scheduling, bounded in-progress download memory, client clock synchronization, audio-only output, Docker/LXC package, or real PartyQueue adapter yet. The live stream may pause if no prepared title is available. HLS discontinuities may produce short black frames or audio gaps.
-
-**LAN only:** no authentication, TLS or rate limiting. Do not expose port 8090 to the internet. Use only media you are permitted to access and process.
-
-See `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, and `CHANGELOG.md`.
+See `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, `CHANGELOG.md`.
