@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.2.4 (experimental)
+- QSV IDR/closed-GOP settings and two-second keyframe requests.
+- Validate actual HLS segment durations before READY; reject segments >4 seconds.
+- Retry with libx264 when QSV/VAAPI output fails segment validation.
+- Mark video FAILED if software output also fails validation.
+
+
 ## v0.2.3 (experimental)
 - Full H.264/AAC re-encoding pipeline by default, replacing SmartCut and stream copy.
 - Intel QSV/VAAPI real self-test, software fallback and encoding telemetry.

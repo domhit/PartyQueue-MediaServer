@@ -6,3 +6,5 @@
 - Next: integrate existing PartyQueue queue snapshot and readiness-aware next-title selection, without interrupting the current video.
 - Next: measure sync across two Android TVs and evaluate Media3/ExoPlayer client.
 - Later: Docker/LXC, audio-only stream, local media and visualizations.
+
+- v0.2.4: validate hardware HLS output on Xiaomi; compare QSV versus software fallback and measure segment lengths.

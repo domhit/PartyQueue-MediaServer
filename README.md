@@ -68,3 +68,11 @@ python -m unittest discover -s tests -v
 ```
 
 See `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, `CHANGELOG.md`.
+
+## v0.2.4: QSV keyframes and strict HLS acceptance
+
+QSV now requests IDR frames (`-forced_idr 1`, `-idr_interval 0`), closed GOPs and no B-frames, in addition to the 2-second forced keyframe schedule. Hardware encoder behavior varies by driver: these options are **not a guarantee**. After encoding, the service checks the actual `#EXTINF` durations. If any segment exceeds **4.0 seconds**, the result is rejected and the same source is encoded again with `libx264`. If software output also fails validation, the item is marked `FAILED` instead of incorrectly `READY`.
+
+The log prints `[HARDWARE FALLBACK]` with the reason and `[ENCODING]` includes `segment_validation`. For example, Slipknot's previous single 246.88-second segment must now trigger fallback rather than being published. Hardware acceleration is still **encoding only**; hardware decoding is not enabled.
+
+**Performance trade-off:** Disabling B-frames for QSV may reduce compression efficiency or image quality at the same bitrate. This is a diagnostic reliability setting and can be tuned after hardware validation. A software fallback is expected to cost more CPU.

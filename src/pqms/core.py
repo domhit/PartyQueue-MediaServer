@@ -162,7 +162,7 @@ class Service:
 
     def status(self):
         with self.lock:
-            return {'version':'0.2.3','current':self.current,'pending_order':list(self.order),
+            return {'version':'0.2.4','current':self.current,'pending_order':list(self.order),
                     'cache_bytes':sum(x.bytes for x in self.items.values()),'cache_limit_bytes':self.limit,
                     'items':{k:{'state':v.state,'title':v.title,'method':v.method,'encoding':v.encoding,
                                 'segments':len(v.segments),'error':v.error,'diagnostics':v.diagnostics} for k,v in self.items.items()}}

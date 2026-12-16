@@ -21,3 +21,14 @@ class Tests(unittest.TestCase):
   d=diagnose([(Path('part_000.ts'),2),(Path('part_001.ts'),6.5)])
   self.assertEqual(d['over_4s'],1)
 if __name__=='__main__':unittest.main()
+
+class HlsValidationTests(unittest.TestCase):
+ def test_reject_long_segment(self):
+  import tempfile
+  from pqms.encoding import validate_hls
+  with tempfile.TemporaryDirectory() as d:
+   p=Path(d)/'index.m3u8'
+   p.write_text('#EXTM3U\n#EXTINF:246.88,\npart_00000.ts\n')
+   with self.assertRaisesRegex(ValueError,'too long'):validate_hls(p)
+   p.write_text('#EXTM3U\n#EXTINF:2.0,\npart_00000.ts\n#EXTINF:1.8,\npart_00001.ts\n')
+   self.assertEqual(validate_hls(p)['over_4s'],0)

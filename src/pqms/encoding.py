@@ -76,9 +76,9 @@ def encode_command(source, output, ranges, duration, fps, encoder):
     cmd+=['-i',str(source),'-filter_complex',graph,'-map','[vout]','-map','[aout]',
           '-c:v',encoder]
     if encoder=='libx264':cmd+=['-preset','veryfast','-crf','22']
-    elif encoder=='h264_qsv':cmd+=['-global_quality','23']
+    elif encoder=='h264_qsv':cmd+=['-global_quality','23','-forced_idr','1','-idr_interval','0','-bf','0']
     elif encoder=='h264_vaapi':cmd+=['-qp','23']
-    cmd+=['-g',str(gop),'-keyint_min',str(gop),'-sc_threshold','0',
+    cmd+=['-flags','+cgop','-g',str(gop),'-keyint_min',str(gop),'-sc_threshold','0',
           '-force_key_frames','expr:gte(t,n_forced*2)',
           '-c:a','aac','-b:a','192k','-ar','48000','-ac','2',
           '-f','hls','-hls_time','2','-hls_list_size','0',
@@ -112,6 +112,23 @@ def select_encoder(requested, folder):
     return 'libx264','no working hardware encoder'
 
 
+def validate_hls(playlist, max_seconds=4.0):
+    """Reject successful encodes with unplayably long HLS segments."""
+    lines=Path(playlist).read_text(encoding='utf-8').splitlines()
+    durations=[]
+    for line in lines:
+        if line.startswith('#EXTINF:'):
+            durations.append(float(line.split(':',1)[1].split(',',1)[0]))
+    if not durations:
+        raise ValueError('HLS contains no segments')
+    longest=max(durations)
+    if longest>max_seconds:
+        raise ValueError(f'HLS segment too long: {longest:.3f}s > {max_seconds:.1f}s')
+    return {'segments':len(durations),'max_seconds':round(longest,3),
+            'mean_seconds':round(sum(durations)/len(durations),3),
+            'over_4s':sum(d>4 for d in durations)}
+
+
 def encode(source, output, duration, ranges, requested, work):
     output.parent.mkdir(parents=True,exist_ok=True)
     video,audio=probe(source)
@@ -125,15 +142,18 @@ def encode(source, output, duration, ranges, requested, work):
         started=time.monotonic()
         try:
             execute(cmd)
+            # Validate segmentation before accepting a successful hardware encode.
+            stats = validate_hls(output, max_seconds=4.0)
             # Validate full decoding; no misleading success from FFmpeg exit alone.
             execute(['ffmpeg','-hide_banner','-loglevel','error','-xerror','-i',str(output),'-map','0:v:0','-map','0:a:0','-f','null','-'])
             return {'encoder':candidate,'hardware_encoding':candidate!='libx264',
                     'hardware_decoding':False,'fps':round(fps,3),'gop':round(fps*2),
                     'elapsed_seconds':round(time.monotonic()-started,2),
                     'selection_reason':reason,'fallback':bool(attempted),
-                    'video_source_codec':video['codec_name'],'audio_source_codec':audio['codec_name']}
-        except (subprocess.CalledProcessError,OSError) as exc:
+                    'video_source_codec':video['codec_name'],'audio_source_codec':audio['codec_name'],
+                    'segment_validation':stats}
+        except (subprocess.CalledProcessError,OSError,ValueError) as exc:
             attempted.append(candidate)
-            if candidate=='libx264':raise RuntimeError('Software encoding failed') from exc
-            print('[HARDWARE FALLBACK]',candidate,'-> libx264',flush=True)
+            if candidate=='libx264':raise RuntimeError('Software encoding or HLS validation failed') from exc
+            print('[HARDWARE FALLBACK]',candidate,'-> libx264:',str(exc)[:250],flush=True)
     raise RuntimeError('No encoder succeeded')
