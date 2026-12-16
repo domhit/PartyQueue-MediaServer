@@ -76,3 +76,11 @@ QSV now requests IDR frames (`-forced_idr 1`, `-idr_interval 0`), closed GOPs an
 The log prints `[HARDWARE FALLBACK]` with the reason and `[ENCODING]` includes `segment_validation`. For example, Slipknot's previous single 246.88-second segment must now trigger fallback rather than being published. Hardware acceleration is still **encoding only**; hardware decoding is not enabled.
 
 **Performance trade-off:** Disabling B-frames for QSV may reduce compression efficiency or image quality at the same bitrate. This is a diagnostic reliability setting and can be tuned after hardware validation. A software fallback is expected to cost more CPU.
+
+## v0.3.0: incremental HLS preparation (experimental)
+
+The **source is still fully downloaded first**, but FFmpeg now prepares HLS segments incrementally. The MediaServer reads only finalized segments from FFmpeg's playlist. After **15 seconds of prepared media** it reports `READY_PARTIAL`, allowing playback before the entire title has finished encoding. New segments are appended while the title plays; after full validation it becomes `READY_FULL`. `/status` exposes `prepared_seconds` and `complete` for each video.
+
+The 0.2.4 QSV/VAAPI/software selection, two-second GOP controls and strict maximum four-second HLS segment validation remain. A hardware encoder can fall back to software **before** partial segments are published. After partial publication, an encoder failure cannot safely replace already played data; it is reported as a failure instead. This is a prototype, not a guarantee of uninterrupted playback if encoding falls behind the player.
+
+**Limitations:** YouTube download is not yet streaming/partial. In-progress downloads and encoding output are not covered by a hard RAM quota. Preparation currently uses one worker. The console order remains only a test fixture, not the actual PartyQueue integration. Future versions must introduce a readiness-aware PartyQueue adapter, strict cache limits, parallel preparation and a no-wait ready fallback. This release is intended for testing on the i7 PC, not deployment next to OPNsense yet.

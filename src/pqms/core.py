@@ -5,7 +5,8 @@ from dataclasses import dataclass,field
 import json,math,queue,re,shutil,subprocess,threading,time
 from pathlib import Path
 from urllib.parse import urlsplit,parse_qs
-from .encoding import encode,retained_ranges
+from .encoding import retained_ranges
+from .incremental import encode_incrementally
 
 
 def video_id(url):
@@ -49,6 +50,8 @@ class Item:
     encoding:dict=field(default_factory=dict)
     diagnostics:dict=field(default_factory=dict)
     error:str=''
+    prepared_seconds:float=0.0
+    complete:bool=False
 
 class Service:
     def __init__(self,root,cache_gb=4,window=30,encoder='auto',sponsor=True):
@@ -66,7 +69,8 @@ class Service:
         with self.lock:
             if ident not in self.items:self.items[ident]=Item(ident,url)
             item=self.items[ident]
-            if ident not in self.order and ident!=self.current and item.state!='PLAYED':self.order.append(ident)
+            if item.state=='PLAYED':return ident
+            if ident not in self.order and ident!=self.current:self.order.append(ident)
             if item.state in ('QUEUED','FAILED') and ident not in self.scheduled:
                 item.state='PENDING';self.scheduled.add(ident);self.todo.put(ident)
         return ident
@@ -105,14 +109,27 @@ class Service:
         ranges=retained_ranges(duration,chapters,cats) if self.sponsor and duration else []
         if self.sponsor and chapters and not ranges:raise RuntimeError('SponsorBlock removes entire video')
         hls=folder/'hls';hls.mkdir(exist_ok=True);output=hls/'index.m3u8'
-        item.encoding=encode(source,output,duration,ranges,self.encoder,folder/'hwcheck')
+        def progress(available, complete):
+            with self.lock:
+                item.segments=list(available)
+                item.prepared_seconds=sum(d for _,d in available)
+                item.bytes=sum(p.stat().st_size for p,_ in available)
+                item.complete=complete
+                if not complete and item.prepared_seconds>=15 and item.state=='PREPARING':
+                    item.state='READY_PARTIAL'
+                    print('[READY_PARTIAL]',item.ident,round(item.prepared_seconds,2),'seconds',flush=True)
+        work=folder/'hwcheck';work.mkdir(exist_ok=True)
+        item.encoding=encode_incrementally(source,output,duration,ranges,self.encoder,work,progress)
         item.method=item.encoding['encoder']
         print('[ENCODING]',item.ident,json.dumps(item.encoding),flush=True)
         item.segments=segments(output);item.diagnostics=diagnose(item.segments)
         print('[HLS DIAGNOSTICS]',item.ident,json.dumps(item.diagnostics),flush=True)
         item.bytes=sum(p.stat().st_size for p,_ in item.segments)
-        for p in folder.glob('source.*'):p.unlink(missing_ok=True)
-        with self.lock:item.state='READY_FULL'
+        # Keep source until active playback finishes; no in-flight file removal.
+        if item.state!='PLAYING':
+            for p in folder.glob('source.*'):p.unlink(missing_ok=True)
+        with self.lock:
+            if item.state not in ('PLAYING','PLAYED'):item.state='READY_FULL'
         self.evict()
         print('[READY]',item.ident,len(item.segments),'segments',flush=True)
 
@@ -123,32 +140,46 @@ class Service:
             candidates.sort(key=lambda x:self.order.index(x.ident) if x.ident in self.order else 99999,reverse=True)
             for item in candidates:
                 if used()<=self.limit:break
-                if item.folder:shutil.rmtree(item.folder,ignore_errors=True)
+                if item.folder and item.complete:shutil.rmtree(item.folder,ignore_errors=True)
                 item.segments=[];item.bytes=0;item.state='QUEUED'
 
     def _play_loop(self):
         while self.running:
             with self.lock:
-                ident=next((x for x in self.order if self.items[x].state=='READY_FULL'),None)
+                ident=next((x for x in self.order if self.items[x].state in ('READY_PARTIAL','READY_FULL')),None)
                 if ident:self.order.remove(ident);self.selected=ident
             if not ident:time.sleep(.2);continue
             with self.lock:
-                item=self.items[ident];self.current=ident;self.selected=None;item.state='PLAYING';segs=list(item.segments)
+                item=self.items[ident];self.current=ident;self.selected=None;item.state='PLAYING'
             print('[PLAY]',ident,item.title,flush=True)
             target=time.monotonic()
-            for index,(path,duration) in enumerate(segs):
-                if not self.running:break
+            index=0
+            while self.running:
+                with self.lock:
+                    if index<len(item.segments):
+                        path,duration=item.segments[index]
+                    elif item.complete or item.state=='FAILED':
+                        break
+                    else:
+                        path=None
+                if path is None:
+                    time.sleep(.1)
+                    continue
+                # Source files are retained until encoding finishes and playback ends.
+                index+=1
                 with self.lock:
                     seq=self.sequence;self.sequence+=1
                     shutil.copyfile(path,self.live_root/f'seg_{seq:08d}.ts')
-                    self.live.append((seq,duration,index==0 and seq>0));self.started=True
+                    self.live.append((seq,duration,index==1 and seq>0));self.started=True
                     while len(self.live)>self.window:
                         old=self.live.popleft()
                         if old[2]:self.discontinuities_before+=1
                         (self.live_root/f'seg_{old[0]:08d}.ts').unlink(missing_ok=True)
                 target+=duration;time.sleep(max(0,target-time.monotonic()))
-            with self.lock:item.state='PLAYED';item.bytes=0;item.segments=[];self.current=None
-            if item.folder:shutil.rmtree(item.folder,ignore_errors=True)
+            with self.lock:
+                item.state='PLAYED' if item.complete else 'FAILED'
+                item.bytes=0;item.segments=[];self.current=None
+            if item.folder and item.complete:shutil.rmtree(item.folder,ignore_errors=True)
 
     def playlist(self):
         with self.lock:
@@ -162,7 +193,8 @@ class Service:
 
     def status(self):
         with self.lock:
-            return {'version':'0.2.4','current':self.current,'pending_order':list(self.order),
+            return {'version':'0.3.0','current':self.current,'pending_order':list(self.order),
                     'cache_bytes':sum(x.bytes for x in self.items.values()),'cache_limit_bytes':self.limit,
                     'items':{k:{'state':v.state,'title':v.title,'method':v.method,'encoding':v.encoding,
-                                'segments':len(v.segments),'error':v.error,'diagnostics':v.diagnostics} for k,v in self.items.items()}}
+                                'segments':len(v.segments),'prepared_seconds':round(v.prepared_seconds,2),
+                                'complete':v.complete,'error':v.error,'diagnostics':v.diagnostics} for k,v in self.items.items()}}

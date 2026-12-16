@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.3.0 (experimental)
+- Incremental HLS encoding and READY_PARTIAL after 15 seconds of prepared media.
+- Continue appending segments while playback runs.
+- Preserve QSV/VAAPI/software fallback and <=4-second segment validation.
+- Add partial readiness telemetry and integration tests.
+- Source download and cache remain disk-backed and whole-file.
+
+
 ## v0.2.4 (experimental)
 - QSV IDR/closed-GOP settings and two-second keyframe requests.
 - Validate actual HLS segment durations before READY; reject segments >4 seconds.
