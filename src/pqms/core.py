@@ -38,6 +38,29 @@ def diagnose(segs):
             'over_4s':sum(d>4 for d in durations),
             'long_segments':[(p.name,round(d,3)) for p,d in segs if d>4]}
 
+def intersect_window(ranges, window, duration):
+    """Intersect retained original-source intervals with a test window."""
+    if window is None:
+        return ranges
+    start, end = window
+    if not 0 <= start < end <= duration + 0.001:
+        raise ValueError(f'Test window {start:g}:{end:g} outside source duration {duration:g}s')
+    base = ranges if ranges else [(0.0, duration)]
+    result = [(max(a, start), min(b, end)) for a, b in base]
+    return [(a, b) for a, b in result if b - a >= 0.001]
+
+
+def cut_boundaries(ranges):
+    """Output timeline of retained ranges for manual inspection."""
+    t = 0.0
+    result = []
+    for a, b in ranges:
+        result.append({'source_start': round(a, 3), 'source_end': round(b, 3),
+                       'output_start': round(t, 3), 'output_end': round(t + b - a, 3)})
+        t += b - a
+    return result
+
+
 @dataclass
 class Item:
     ident:str
@@ -55,10 +78,10 @@ class Item:
     complete:bool=False
 
 class Service:
-    def __init__(self,root,cache_gb=4,window=30,encoder='auto',sponsor=True,zero_copy=False):
+    def __init__(self,root,cache_gb=4,window=30,encoder='auto',sponsor=True,zero_copy=False,test_window=None):
         self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True)
         self.live_root=self.root/'live';self.live_root.mkdir(exist_ok=True)
-        self.limit=int(cache_gb*1024**3);self.window=window;self.encoder=encoder;self.sponsor=sponsor;self.zero_copy=zero_copy
+        self.limit=int(cache_gb*1024**3);self.window=window;self.encoder=encoder;self.sponsor=sponsor;self.zero_copy=zero_copy;self.test_window=test_window
         self.lock=threading.RLock();self.items={};self.order=[];self.current=None;self.selected=None
         self.live=deque();self.sequence=0;self.discontinuities_before=0;self.started=False;self.running=True
         self.todo=queue.Queue();self.scheduled=set();self.cache_warning=False
@@ -117,6 +140,11 @@ class Service:
         cats={'sponsor','selfpromo','interaction','music_offtopic','intro','outro'}
         ranges=retained_ranges(duration,chapters,cats) if self.sponsor and duration else []
         if self.sponsor and chapters and not ranges:raise RuntimeError('SponsorBlock removes entire video')
+        if self.test_window is not None:
+            ranges=intersect_window(ranges,self.test_window,duration)
+            if not ranges:raise RuntimeError('Test window contains no retained media')
+            print('[TEST WINDOW]',item.ident,json.dumps({'source_window':self.test_window,
+                  'retained':cut_boundaries(ranges),'expected_seconds':round(sum(b-a for a,b in ranges),3)}),flush=True)
         hls=folder/'hls';hls.mkdir(exist_ok=True);output=hls/'index.m3u8'
         def progress(available, complete):
             with self.lock:

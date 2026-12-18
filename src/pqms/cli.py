@@ -4,6 +4,18 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.parse import urlsplit
 from .core import Service
 
+def parse_test_window(value):
+    try:
+        parts=value.split(':')
+        if len(parts)!=2:raise ValueError()
+        start,end=map(float,parts)
+        import math
+        if not math.isfinite(start) or not math.isfinite(end) or not 0<=start<end:raise ValueError()
+        return (start,end)
+    except ValueError:
+        raise argparse.ArgumentTypeError('Expected START:END with 0 <= START < END in seconds')
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         svc=self.server.service;path=urlsplit(self.path).path
@@ -29,6 +41,7 @@ def main():
     p.add_argument('--cache');p.add_argument('--cache-gb',type=float,default=4);p.add_argument('--window',type=int,default=30)
     p.add_argument('--encoder',choices=['auto','software','qsv','vaapi'],default='auto')
     p.add_argument('--experimental-zero-copy',action='store_true')
+    p.add_argument('--test-window',type=parse_test_window,help='Experimental source-time window START:END in seconds')
     p.add_argument('--no-sponsorblock',action='store_true');p.add_argument('urls',nargs='*')
     args=p.parse_args()
     if args.experimental_zero_copy and args.encoder != "vaapi":
@@ -39,7 +52,7 @@ def main():
     base=Path(args.cache) if args.cache else Path(tempfile.gettempdir())
     if not base.is_dir():p.error('Cache directory must exist')
     root=Path(tempfile.mkdtemp(prefix='partyqueue_v023_',dir=base))
-    svc=Service(root,args.cache_gb,args.window,args.encoder,not args.no_sponsorblock,args.experimental_zero_copy)
+    svc=Service(root,args.cache_gb,args.window,args.encoder,not args.no_sponsorblock,args.experimental_zero_copy,args.test_window)
     for url in args.urls:
         try:svc.add(url)
         except ValueError as exc:print('[INVALID]',exc)
