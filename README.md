@@ -107,3 +107,7 @@ For Proxmox Linux LXC/Docker, use a 4-8 GiB tmpfs mount and separate CPU/memory 
 
 ### v0.4.0 LAN API and headless deployment
 See `docs/DEPLOY_CT108.md`. API mutations require `X-API-Key`. The HLS stream remains LAN-only.
+
+
+### v0.4.2 YouTube authentication
+Export cookies from an account with legitimate access as a Netscape cookies.txt file, store outside the repository (for example /etc/partyqueue-youtube-cookies.txt), chmod 600, and set PQMS_YOUTUBE_COOKIES to that absolute path in the systemd environment file. Restart partyqueue-media. Some recurring content warnings may still be inaccessible. Do not commit cookies.

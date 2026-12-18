@@ -2,7 +2,7 @@
 from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass,field
-import json,math,queue,re,shutil,subprocess,threading,time
+import json,math,queue,re,shutil,subprocess,threading,time,os
 from pathlib import Path
 from urllib.parse import urlsplit,parse_qs
 from .encoding import retained_ranges
@@ -81,6 +81,10 @@ class Service:
         threading.Thread(target=self._prep_loop,daemon=True).start()
         if not self.prepare_only:threading.Thread(target=self._play_loop,daemon=True).start()
 
+    def _cookies(self):
+        path=os.environ.get('PQMS_YOUTUBE_COOKIES','').strip()
+        return ['--cookies',path] if path and Path(path).is_file() else []
+
     def add(self,url):
         ident=video_id(url)
         with self.lock:
@@ -90,7 +94,7 @@ class Service:
                 # A played item has been removed from cache; prepare it again.
                 item=Item(ident,url);self.items[ident]=item
             if ident not in self.order and ident!=self.current:self.order.append(ident)
-            if item.state in ('QUEUED','FAILED','EVICTED') and ident not in self.scheduled:
+            if item.state in ('QUEUED','EVICTED') and ident not in self.scheduled:
                 item.state='PENDING';self.scheduled.add(ident);self.todo.put(ident)
         return ident
 
@@ -149,21 +153,32 @@ class Service:
                     item=self.items[ident]
                 self._prepare(item)
             except Exception as exc:
-                with self.lock:self.items[ident].state='FAILED';self.items[ident].error=str(exc)
+                with self.lock:
+                    target=self.items[ident]
+                    msg=str(exc).lower()
+                    target.state=('UNAVAILABLE' if any(x in msg for x in ('video unavailable','private video','has been removed','not available anymore','does not exist')) else 'AUTH_REQUIRED' if any(x in msg for x in ('sign in to confirm your age','age-restricted','age restricted','inappropriate for some users')) else 'FAILED')
+                    target.error=str(exc)[:600]
+                    target.retry_after=time.time()+600 if target.state=='FAILED' else 0
                 print('[FAILED]',ident,str(exc),flush=True)
             finally:
                 with self.lock:self.scheduled.discard(ident)
                 self.todo.task_done()
 
+    def _run_metadata(self,args,**kwargs):
+        proc=subprocess.run(args,**{**kwargs,'check':False})
+        if proc.returncode:
+            raise RuntimeError((proc.stderr or 'yt-dlp metadata failed')[-600:])
+        return proc
+
     def _prepare(self,item):
         folder=self.root/('item_'+item.ident);folder.mkdir(exist_ok=True);item.folder=folder
         item.state='RESOLVING'
-        meta=json.loads(subprocess.run(['yt-dlp','--no-config','--no-playlist','--dump-single-json','--skip-download','--sponsorblock-mark','all',item.url],check=True,capture_output=True,text=True).stdout)
+        meta=json.loads(self._run_metadata(['yt-dlp','--no-config',*self._cookies(),'--no-playlist','--dump-single-json','--skip-download','--sponsorblock-mark','all',item.url],check=True,capture_output=True,text=True).stdout)
         item.title=meta.get('title') or item.ident
         duration=float(meta.get('duration') or 0);item.duration_seconds=duration
         item.state='DOWNLOADING'
         fmt='bv*[height<=1080][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=1080]+ba/b[height<=1080]'
-        subprocess.run(['yt-dlp','--no-config','--no-playlist','-f',fmt,'--merge-output-format','mkv','-o',str(folder/'source.%(ext)s'),item.url],check=True)
+        subprocess.run(['yt-dlp','--no-config',*self._cookies(),'--no-playlist','-f',fmt,'--merge-output-format','mkv','-o',str(folder/'source.%(ext)s'),item.url],check=True)
         sources=[p for p in folder.glob('source.*') if p.suffix.lower() in ('.mkv','.mp4','.webm')]
         if not sources:raise RuntimeError('Source file not found')
         source=sources[0];item.state='PREPARING'
@@ -264,7 +279,7 @@ class Service:
     def status(self):
         with self.lock:
             cache_stats=usage(self.root,self.limit)
-            return {'version':'0.4.1','prepare_only':self.prepare_only,'host_controlled':self.host_controlled,'requested':self.requested,'cache':cache_stats,'current':self.current,'play_position_seconds':round(self.play_position,2),'play_duration_seconds':round(self.play_duration,2),'pending_order':list(self.order),
+            return {'version':'0.4.2','prepare_only':self.prepare_only,'host_controlled':self.host_controlled,'requested':self.requested,'cache':cache_stats,'current':self.current,'play_position_seconds':round(self.play_position,2),'play_duration_seconds':round(self.play_duration,2),'pending_order':list(self.order),
                     'cache_bytes':sum(x.bytes for x in self.items.values()),'cache_limit_bytes':self.limit,
                     'items':{k:{'state':v.state,'title':v.title,'method':v.method,'encoding':v.encoding,
                                 'segments':len(v.segments),'prepared_seconds':round(v.prepared_seconds,2),
