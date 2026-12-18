@@ -44,20 +44,19 @@ def encode_incrementally(source,output,duration,ranges,requested,work,on_progres
     work.mkdir(parents=True,exist_ok=True)
     video,audio=probe(source);fps=fps_of(video)
     selected,reason=select_encoder(requested,work)
-    if zero_copy and selected != "h264_vaapi":
-        raise RuntimeError("Zero-copy experiment requires working VAAPI encoder")
+    if zero_copy and selected != "h264_vaapi":raise RuntimeError("Zero-copy requires VAAPI")
     candidates=[selected]+(['libx264'] if selected!='libx264' else [])
     errors=[]
     for candidate in candidates:
         for file in output.parent.glob('part_*.ts'):
             file.unlink(missing_ok=True)
         output.unlink(missing_ok=True)
-        if zero_copy and candidate == 'h264_vaapi':
-            concat_path = None
+        if zero_copy and candidate=='h264_vaapi':
+            concat=None
             if has_cuts(ranges,duration):
-                concat_path = work / 'retained.ffconcat'
-                concat_path.write_text(ffconcat_text(source,ranges),encoding='utf-8')
-            command = zero_copy_command(source,output,fps,concat_path)
+                concat=work/'retained.ffconcat'
+                concat.write_text(ffconcat_text(source,ranges),encoding='utf-8')
+            command=zero_copy_command(source,output,fps,concat)
         else:
             command=encode_command(source,output,ranges,duration,fps,candidate)
         start=time.monotonic();published=False;seen=0
@@ -89,10 +88,7 @@ def encode_incrementally(source,output,duration,ranges,requested,work,on_progres
                             '-i',str(output),'-map','0:v:0','-map','0:a:0','-f','null','-'],check=True)
             on_progress(available,True)
             return {'encoder':candidate,'hardware_encoding':candidate!='libx264',
-                    'hardware_decoding':zero_copy and candidate=='h264_vaapi',
-                    'pipeline':'vaapi-zero-copy' if zero_copy and candidate=='h264_vaapi' else 'baseline',
-                    'cuts_approximate':bool(zero_copy and has_cuts(ranges,duration)),
-                    'fps':round(fps,3),'gop':round(fps*2),
+                    'hardware_decoding':bool(zero_copy and candidate=='h264_vaapi'),'pipeline':'vaapi-zero-copy' if zero_copy and candidate=='h264_vaapi' else 'baseline','cuts_approximate':bool(zero_copy and has_cuts(ranges,duration)),'fps':round(fps,3),'gop':round(fps*2),
                     'elapsed_seconds':round(time.monotonic()-start,2),
                     'selection_reason':reason,'fallback':bool(errors),
                     'video_source_codec':video['codec_name'],'audio_source_codec':audio['codec_name'],

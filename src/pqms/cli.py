@@ -4,16 +4,15 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.parse import urlsplit
 from .core import Service
 
-def parse_test_window(value):
+def parse_window(value):
+    import math
     try:
         parts=value.split(':')
         if len(parts)!=2:raise ValueError()
-        start,end=map(float,parts)
-        import math
-        if not math.isfinite(start) or not math.isfinite(end) or not 0<=start<end:raise ValueError()
-        return (start,end)
-    except ValueError:
-        raise argparse.ArgumentTypeError('Expected START:END with 0 <= START < END in seconds')
+        a,b=map(float,parts)
+        if not math.isfinite(a) or not math.isfinite(b) or not 0<=a<b:raise ValueError()
+        return (a,b)
+    except ValueError:raise argparse.ArgumentTypeError('Expected START:END in seconds')
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -41,18 +40,18 @@ def main():
     p.add_argument('--cache');p.add_argument('--cache-gb',type=float,default=4);p.add_argument('--window',type=int,default=30)
     p.add_argument('--encoder',choices=['auto','software','qsv','vaapi'],default='auto')
     p.add_argument('--experimental-zero-copy',action='store_true')
-    p.add_argument('--test-window',type=parse_test_window,help='Experimental source-time window START:END in seconds')
+    p.add_argument('--test-window',type=parse_window)
+    p.add_argument('--prepare-only',action='store_true')
     p.add_argument('--no-sponsorblock',action='store_true');p.add_argument('urls',nargs='*')
     args=p.parse_args()
-    if args.experimental_zero_copy and args.encoder != "vaapi":
-        p.error("--experimental-zero-copy requires --encoder vaapi")
+    if args.experimental_zero_copy and args.encoder != "vaapi":p.error("Zero-copy requires --encoder vaapi")
     if not 1024<=args.port<=65535 or args.cache_gb<.1 or args.window<8:p.error('Invalid port/cache/window')
     for binary in ('ffmpeg','ffprobe','yt-dlp'):
         if not shutil.which(binary):p.error(binary+' not found in PATH')
     base=Path(args.cache) if args.cache else Path(tempfile.gettempdir())
     if not base.is_dir():p.error('Cache directory must exist')
     root=Path(tempfile.mkdtemp(prefix='partyqueue_v023_',dir=base))
-    svc=Service(root,args.cache_gb,args.window,args.encoder,not args.no_sponsorblock,args.experimental_zero_copy,args.test_window)
+    svc=Service(root,args.cache_gb,args.window,args.encoder,not args.no_sponsorblock,args.experimental_zero_copy,args.test_window,args.prepare_only)
     for url in args.urls:
         try:svc.add(url)
         except ValueError as exc:print('[INVALID]',exc)
@@ -60,6 +59,7 @@ def main():
     threading.Thread(target=server.serve_forever,daemon=True).start()
     print('Cache:',root,'\nStream: http://LAPTOP-IP:'+str(args.port)+'/live.m3u8')
     print('Commands: YouTube URL | status | order ID,ID,... | quit')
+    if args.prepare_only:print('[PREPARE ONLY] No playback; completed HLS files remain until manually removed')
     try:
         while True:
             line=input('MediaServer> ').strip()
