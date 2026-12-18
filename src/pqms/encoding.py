@@ -86,6 +86,44 @@ def encode_command(source, output, ranges, duration, fps, encoder):
     return cmd
 
 
+def ffconcat_text(source, ranges):
+    """Concat demuxer input points; keyframe preroll makes cuts approximate."""
+    source = Path(source).resolve()
+    if "\n" in str(source) or "\r" in str(source):
+        raise ValueError("Newline in source path")
+    quoted = str(source).replace("'", "'\\''")
+    lines = ["ffconcat version 1.0"]
+    for start, end in ranges:
+        if end <= start or start < 0:
+            raise ValueError("Invalid retained range")
+        lines.extend([f"file '{quoted}'", f"inpoint {start:.6f}", f"outpoint {end:.6f}"])
+    return "\n".join(lines) + "\n"
+
+
+def zero_copy_command(source, output, fps, concat_path=None):
+    """Experimental GPU-resident video path; audio remains CPU encoded."""
+    gop = max(1, round(fps * 2))
+    cmd = ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y',
+           '-vaapi_device', '/dev/dri/renderD128',
+           '-hwaccel', 'vaapi', '-hwaccel_output_format', 'vaapi']
+    if concat_path is not None:
+        cmd += ['-f', 'concat', '-safe', '0', '-i', str(concat_path)]
+    else:
+        cmd += ['-i', str(source)]
+    # Fixed 1080p is deliberately experimental; 16:9 input is assumed.
+    cmd += ['-map', '0:v:0', '-map', '0:a:0',
+            '-vf', 'scale_vaapi=w=1920:h=1080:format=nv12',
+            '-c:v', 'h264_vaapi', '-qp', '23',
+            '-flags', '+cgop', '-g', str(gop), '-keyint_min', str(gop),
+            '-force_key_frames', 'expr:gte(t,n_forced*2)',
+            '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2',
+            '-af', 'aresample=async=1:first_pts=0',
+            '-avoid_negative_ts', 'make_zero',
+            '-f', 'hls', '-hls_time', '2', '-hls_list_size', '0',
+            '-hls_segment_filename', str(output.parent / 'part_%05d.ts'), str(output)]
+    return cmd
+
+
 def quicksync_test(encoder, folder):
     """Real 2-second hardware encoder test; avoids trusting encoder listing."""
     folder.mkdir(parents=True,exist_ok=True)
