@@ -111,3 +111,7 @@ See `docs/DEPLOY_CT108.md`. API mutations require `X-API-Key`. The HLS stream re
 
 ### v0.4.2 YouTube authentication
 Export cookies from an account with legitimate access as a Netscape cookies.txt file, store outside the repository (for example /etc/partyqueue-youtube-cookies.txt), chmod 600, and set PQMS_YOUTUBE_COOKIES to that absolute path in the systemd environment file. Restart partyqueue-media. Some recurring content warnings may still be inaccessible. Do not commit cookies.
+
+
+## Pipeline update (develop)
+MediaServer 0.4.3: one downloader and one encoder run concurrently, with two in-flight slots. PartyQueue 4.7.4: synchronizes preparation order on vote and admin priority changes; keeps two ready base titles as reserve when possible. Restart both services after deployment.

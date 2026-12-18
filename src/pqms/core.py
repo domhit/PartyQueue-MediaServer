@@ -78,6 +78,9 @@ class Service:
         self.lock=threading.RLock();self.items={};self.order=[];self.current=None;self.selected=None
         self.live=deque();self.sequence=0;self.discontinuities_before=0;self.started=False;self.running=True
         self.todo=queue.Queue();self.scheduled=set();self.cache_warning=False;self.play_position=0.0;self.play_duration=0.0
+        self.encode_todo=queue.Queue()
+        self.pipeline_slots=threading.BoundedSemaphore(2)
+        threading.Thread(target=self._encode_loop,daemon=True).start()
         threading.Thread(target=self._prep_loop,daemon=True).start()
         if not self.prepare_only:threading.Thread(target=self._play_loop,daemon=True).start()
 
@@ -139,6 +142,8 @@ class Service:
                 for waiting in candidates:
                     self.todo.put(waiting)
                     self.todo.task_done()
+            self.pipeline_slots.acquire()
+            handed_off=False
             try:
                 # Proactive eviction before the next download. In-flight writers
                 # remain protected; the external RAM-disk quota is the hard bound.
@@ -151,18 +156,36 @@ class Service:
                     if ident not in self.order and ident!=self.current and ident!=self.requested:
                         continue
                     item=self.items[ident]
-                self._prepare(item)
+                context=self._download(item)
+                self.encode_todo.put((ident,item,context))
+                handed_off=True
             except Exception as exc:
                 with self.lock:
                     target=self.items[ident]
                     msg=str(exc).lower()
-                    target.state=('UNAVAILABLE' if any(x in msg for x in ('video unavailable','private video','has been removed','not available anymore','does not exist')) else 'AUTH_REQUIRED' if any(x in msg for x in ('sign in to confirm your age','age-restricted','age restricted','inappropriate for some users')) else 'FAILED')
+                    target.state=('UNAVAILABLE' if any(x in msg for x in ('video unavailable','private video','has been removed','not available anymore','does not exist','blocked due to the claimed content','copyright')) else 'AUTH_REQUIRED' if any(x in msg for x in ('sign in to confirm your age','age-restricted','age restricted','inappropriate for some users')) else 'FAILED')
                     target.error=str(exc)[:600]
                     target.retry_after=time.time()+600 if target.state=='FAILED' else 0
                 print('[FAILED]',ident,str(exc),flush=True)
             finally:
-                with self.lock:self.scheduled.discard(ident)
+                if not handed_off:
+                    with self.lock:self.scheduled.discard(ident)
+                    self.pipeline_slots.release()
                 self.todo.task_done()
+
+    def _encode_loop(self):
+        while self.running:
+            try:ident,item,context=self.encode_todo.get(timeout=.3)
+            except queue.Empty:continue
+            try:self._encode(item,context)
+            except Exception as exc:
+                with self.lock:
+                    item.state='FAILED';item.error=str(exc)[:600];item.retry_after=time.time()+600
+                print('[ENCODE FAILED]',ident,str(exc),flush=True)
+            finally:
+                with self.lock:self.scheduled.discard(ident)
+                self.pipeline_slots.release()
+                self.encode_todo.task_done()
 
     def _run_metadata(self,args,**kwargs):
         proc=subprocess.run(args,**{**kwargs,'check':False})
@@ -170,7 +193,7 @@ class Service:
             raise RuntimeError((proc.stderr or 'yt-dlp metadata failed')[-600:])
         return proc
 
-    def _prepare(self,item):
+    def _download(self,item):
         folder=self.root/('item_'+item.ident);folder.mkdir(exist_ok=True);item.folder=folder
         item.state='RESOLVING'
         meta=json.loads(self._run_metadata(['yt-dlp','--no-config',*self._cookies(),'--no-playlist','--dump-single-json','--skip-download','--sponsorblock-mark','all',item.url],check=True,capture_output=True,text=True).stdout)
@@ -181,7 +204,12 @@ class Service:
         subprocess.run(['yt-dlp','--no-config',*self._cookies(),'--no-playlist','-f',fmt,'--merge-output-format','mkv','-o',str(folder/'source.%(ext)s'),item.url],check=True)
         sources=[p for p in folder.glob('source.*') if p.suffix.lower() in ('.mkv','.mp4','.webm')]
         if not sources:raise RuntimeError('Source file not found')
-        source=sources[0];item.state='PREPARING'
+        source=sources[0]
+        return source,meta,duration,folder
+
+    def _encode(self,item,context):
+        source,meta,duration,folder=context
+        item.state='PREPARING'
         chapters=meta.get('sponsorblock_chapters') or [c for c in (meta.get('chapters') or []) if isinstance(c,dict) and c.get('category')]
         cats={'sponsor','selfpromo','interaction','music_offtopic','intro','outro'}
         ranges=retained_ranges(duration,chapters,cats) if self.sponsor and duration else []
@@ -279,7 +307,7 @@ class Service:
     def status(self):
         with self.lock:
             cache_stats=usage(self.root,self.limit)
-            return {'version':'0.4.2','prepare_only':self.prepare_only,'host_controlled':self.host_controlled,'requested':self.requested,'cache':cache_stats,'current':self.current,'play_position_seconds':round(self.play_position,2),'play_duration_seconds':round(self.play_duration,2),'pending_order':list(self.order),
+            return {'version':'0.4.3','prepare_only':self.prepare_only,'host_controlled':self.host_controlled,'requested':self.requested,'cache':cache_stats,'current':self.current,'play_position_seconds':round(self.play_position,2),'play_duration_seconds':round(self.play_duration,2),'pending_order':list(self.order),
                     'cache_bytes':sum(x.bytes for x in self.items.values()),'cache_limit_bytes':self.limit,
                     'items':{k:{'state':v.state,'title':v.title,'method':v.method,'encoding':v.encoding,
                                 'segments':len(v.segments),'prepared_seconds':round(v.prepared_seconds,2),
