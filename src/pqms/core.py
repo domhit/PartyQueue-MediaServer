@@ -67,6 +67,7 @@ class Item:
     error:str=''
     prepared_seconds:float=0.0
     complete:bool=False
+    duration_seconds:float=0.0
 
 class Service:
     def __init__(self,root,cache_gb=4,window=30,encoder='auto',sponsor=True,zero_copy=False,test_window=None,prepare_only=False,host_controlled=False):
@@ -76,7 +77,7 @@ class Service:
         self.host_controlled=host_controlled;self.requested=None;self.skip_generation=0
         self.lock=threading.RLock();self.items={};self.order=[];self.current=None;self.selected=None
         self.live=deque();self.sequence=0;self.discontinuities_before=0;self.started=False;self.running=True
-        self.todo=queue.Queue();self.scheduled=set();self.cache_warning=False
+        self.todo=queue.Queue();self.scheduled=set();self.cache_warning=False;self.play_position=0.0;self.play_duration=0.0
         threading.Thread(target=self._prep_loop,daemon=True).start()
         if not self.prepare_only:threading.Thread(target=self._play_loop,daemon=True).start()
 
@@ -85,7 +86,9 @@ class Service:
         with self.lock:
             if ident not in self.items:self.items[ident]=Item(ident,url)
             item=self.items[ident]
-            if item.state=='PLAYED':return ident
+            if item.state in ('PLAYED','SKIPPED'):
+                # A played item has been removed from cache; prepare it again.
+                item=Item(ident,url);self.items[ident]=item
             if ident not in self.order and ident!=self.current:self.order.append(ident)
             if item.state in ('QUEUED','FAILED','EVICTED') and ident not in self.scheduled:
                 item.state='PENDING';self.scheduled.add(ident);self.todo.put(ident)
@@ -121,6 +124,17 @@ class Service:
         while self.running:
             try:ident=self.todo.get(timeout=.3)
             except queue.Empty:continue
+            # Select the highest-priority pending job at each idle worker boundary.
+            with self.lock:
+                candidates=[ident]
+                while True:
+                    try:candidates.append(self.todo.get_nowait())
+                    except queue.Empty:break
+                candidates.sort(key=lambda x:self.order.index(x) if x in self.order else len(self.order)+1)
+                ident=candidates.pop(0)
+                for waiting in candidates:
+                    self.todo.put(waiting)
+                    self.todo.task_done()
             try:
                 # Proactive eviction before the next download. In-flight writers
                 # remain protected; the external RAM-disk quota is the hard bound.
@@ -129,7 +143,11 @@ class Service:
                     stats=usage(self.root,self.limit)
                     if stats['remaining_budget_bytes']<min(128*1024*1024,self.limit//4):
                         raise RuntimeError('Cache budget exhausted; no safe eviction available')
-                self._prepare(self.items[ident])
+                with self.lock:
+                    if ident not in self.order and ident!=self.current and ident!=self.requested:
+                        continue
+                    item=self.items[ident]
+                self._prepare(item)
             except Exception as exc:
                 with self.lock:self.items[ident].state='FAILED';self.items[ident].error=str(exc)
                 print('[FAILED]',ident,str(exc),flush=True)
@@ -142,7 +160,7 @@ class Service:
         item.state='RESOLVING'
         meta=json.loads(subprocess.run(['yt-dlp','--no-config','--no-playlist','--dump-single-json','--skip-download','--sponsorblock-mark','all',item.url],check=True,capture_output=True,text=True).stdout)
         item.title=meta.get('title') or item.ident
-        duration=float(meta.get('duration') or 0)
+        duration=float(meta.get('duration') or 0);item.duration_seconds=duration
         item.state='DOWNLOADING'
         fmt='bv*[height<=1080][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=1080]+ba/b[height<=1080]'
         subprocess.run(['yt-dlp','--no-config','--no-playlist','-f',fmt,'--merge-output-format','mkv','-o',str(folder/'source.%(ext)s'),item.url],check=True)
@@ -200,7 +218,7 @@ class Service:
                     self.requested=None;self.selected=ident
             if not ident:time.sleep(.2);continue
             with self.lock:
-                item=self.items[ident];self.current=ident;self.selected=None;item.state='PLAYING';generation=self.skip_generation
+                item=self.items[ident];self.current=ident;self.selected=None;item.state='PLAYING';generation=self.skip_generation;self.play_position=0.0;self.play_duration=sum(d for _,d in item.segments) if item.complete else item.duration_seconds
             print('[PLAY]',ident,item.title,flush=True)
             target=time.monotonic()
             index=0
@@ -226,10 +244,11 @@ class Service:
                         old=self.live.popleft()
                         if old[2]:self.discontinuities_before+=1
                         (self.live_root/f'seg_{old[0]:08d}.ts').unlink(missing_ok=True)
+                with self.lock:self.play_position+=duration
                 target+=duration;time.sleep(max(0,target-time.monotonic()))
             with self.lock:
                 item.state='SKIPPED' if generation!=self.skip_generation else ('PLAYED' if item.complete else 'FAILED')
-                item.bytes=0;item.segments=[];self.current=None
+                item.bytes=0;item.segments=[];self.current=None;self.play_position=0.0;self.play_duration=0.0
             if item.folder and item.complete:shutil.rmtree(item.folder,ignore_errors=True)
 
     def playlist(self):
@@ -245,8 +264,8 @@ class Service:
     def status(self):
         with self.lock:
             cache_stats=usage(self.root,self.limit)
-            return {'version':'0.4.0','prepare_only':self.prepare_only,'host_controlled':self.host_controlled,'requested':self.requested,'cache':cache_stats,'current':self.current,'pending_order':list(self.order),
+            return {'version':'0.4.1','prepare_only':self.prepare_only,'host_controlled':self.host_controlled,'requested':self.requested,'cache':cache_stats,'current':self.current,'play_position_seconds':round(self.play_position,2),'play_duration_seconds':round(self.play_duration,2),'pending_order':list(self.order),
                     'cache_bytes':sum(x.bytes for x in self.items.values()),'cache_limit_bytes':self.limit,
                     'items':{k:{'state':v.state,'title':v.title,'method':v.method,'encoding':v.encoding,
                                 'segments':len(v.segments),'prepared_seconds':round(v.prepared_seconds,2),
-                                'complete':v.complete,'error':v.error,'diagnostics':v.diagnostics} for k,v in self.items.items()}}
+                                'complete':v.complete,'duration_seconds':round(v.duration_seconds,2),'error':v.error,'diagnostics':v.diagnostics} for k,v in self.items.items()}}

@@ -74,7 +74,7 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/items':
             self.respond(200,svc.status()['items']);return
         if path=='/api/health':
-            self.respond(200,{'ok':True,'version':'0.4.0','running':svc.running});return
+            self.respond(200,{'ok':True,'version':'0.4.1','running':svc.running});return
         if path=='/live.m3u8':
             if not svc.started:self.send_error(503,'Preparing stream');return
             data,mime=svc.playlist(),'application/vnd.apple.mpegurl'
@@ -94,7 +94,7 @@ class Handler(BaseHTTPRequestHandler):
             super().log_message(fmt,*args)
 
 def main():
-    p=argparse.ArgumentParser(description='PartyQueue MediaServer 0.4.0')
+    p=argparse.ArgumentParser(description='PartyQueue MediaServer 0.4.1')
     p.add_argument('--port',type=int,default=8090);p.add_argument('--bind',default='0.0.0.0')
     p.add_argument('--cache');p.add_argument('--cache-gb',type=float,default=4);p.add_argument('--window',type=int,default=30)
     p.add_argument('--encoder',choices=['auto','software','qsv','vaapi'],default='auto')

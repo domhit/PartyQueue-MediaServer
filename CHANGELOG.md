@@ -1,3 +1,7 @@
+### v0.4.1 (develop)
+- Playback position and media duration in /api/status; host-controlled replays reprepare media.
+- Prioritized pending preparation order; existing VAAPI Zero-Copy and HLS kept.
+
 ## Changelog
 
 ### v0.4.0

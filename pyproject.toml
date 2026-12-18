@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 [project]
 name = "partyqueue-mediaserver"
-version = "0.4.0"
+version = "0.4.1"
 description = "Experimental standalone hardware-encoded HLS media service"
 requires-python = ">=3.10"
 dependencies = []
