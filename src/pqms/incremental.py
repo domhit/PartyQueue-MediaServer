@@ -33,7 +33,7 @@ def completed_segments(playlist: Path):
 
 
 def encode_incrementally(source,output,duration,ranges,requested,work,on_progress,
-                         *,min_ready=15.0,poll_interval=.2):
+                         *,min_ready=15.0,poll_interval=.2,decode_mode="software"):
     """Call on_progress(list, complete=False) as segments appear.
 
     Hardware fallback is safe only before partial output is published.

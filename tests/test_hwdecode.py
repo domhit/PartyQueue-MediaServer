@@ -16,3 +16,8 @@ class HardwareDecodeTests(unittest.TestCase):
     def test_reject_mixed_encoder(self):
         with self.assertRaises(ValueError):
             encode_command(Path('in'),Path('out/index.m3u8'),[],10,25,'libx264','vaapi')
+
+    def test_incremental_accepts_decode_mode(self):
+        import inspect
+        from pqms.incremental import encode_incrementally
+        self.assertIn('decode_mode',inspect.signature(encode_incrementally).parameters)
