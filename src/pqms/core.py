@@ -69,10 +69,11 @@ class Item:
     complete:bool=False
 
 class Service:
-    def __init__(self,root,cache_gb=4,window=30,encoder='auto',sponsor=True,zero_copy=False,test_window=None,prepare_only=False):
+    def __init__(self,root,cache_gb=4,window=30,encoder='auto',sponsor=True,zero_copy=False,test_window=None,prepare_only=False,host_controlled=False):
         self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True)
         self.live_root=self.root/'live';self.live_root.mkdir(exist_ok=True)
         self.limit=int(cache_gb*1024**3);self.window=window;self.encoder=encoder;self.sponsor=sponsor;self.zero_copy=zero_copy;self.test_window=test_window;self.prepare_only=prepare_only
+        self.host_controlled=host_controlled;self.requested=None;self.skip_generation=0
         self.lock=threading.RLock();self.items={};self.order=[];self.current=None;self.selected=None
         self.live=deque();self.sequence=0;self.discontinuities_before=0;self.started=False;self.running=True
         self.todo=queue.Queue();self.scheduled=set();self.cache_warning=False
@@ -94,6 +95,27 @@ class Service:
         with self.lock:
             if len(ids)!=len(set(ids)) or set(ids)!=set(self.order):raise ValueError('Specify each pending ID exactly once')
             self.order=list(ids)
+
+    def request_play(self, ident):
+        with self.lock:
+            if not self.host_controlled:raise ValueError('Host control is not enabled')
+            if ident not in self.items:raise ValueError('Unknown video ID')
+            if self.current == ident:return
+            if self.current is not None or self.selected is not None:raise ValueError('Another video is playing; skip first')
+            if self.items[ident].state in ('FAILED','PLAYED','EVICTED'):
+                raise ValueError('Video not playable')
+            self.requested=ident
+
+    def skip(self, expected):
+        with self.lock:
+            if not self.host_controlled:raise ValueError('Host control is not enabled')
+            if self.current != expected and self.requested != expected:
+                raise ValueError('Current video mismatch')
+            self.skip_generation += 1
+            self.requested=None
+            if self.current is None:
+                self.order=[x for x in self.order if x!=expected]
+            return expected
 
     def _prep_loop(self):
         while self.running:
@@ -172,16 +194,19 @@ class Service:
     def _play_loop(self):
         while self.running:
             with self.lock:
-                ident=next((x for x in self.order if self.items[x].state in ('READY_PARTIAL','READY_FULL')),None)
-                if ident:self.order.remove(ident);self.selected=ident
+                ident=(self.requested if self.items.get(self.requested) and self.items[self.requested].state in ('READY_PARTIAL','READY_FULL') else None) if self.host_controlled else next((x for x in self.order if self.items[x].state in ('READY_PARTIAL','READY_FULL')),None)
+                if ident:
+                    if ident in self.order:self.order.remove(ident)
+                    self.requested=None;self.selected=ident
             if not ident:time.sleep(.2);continue
             with self.lock:
-                item=self.items[ident];self.current=ident;self.selected=None;item.state='PLAYING'
+                item=self.items[ident];self.current=ident;self.selected=None;item.state='PLAYING';generation=self.skip_generation
             print('[PLAY]',ident,item.title,flush=True)
             target=time.monotonic()
             index=0
             while self.running:
                 with self.lock:
+                    if generation!=self.skip_generation:break
                     if index<len(item.segments):
                         path,duration=item.segments[index]
                     elif item.complete or item.state=='FAILED':
@@ -203,7 +228,7 @@ class Service:
                         (self.live_root/f'seg_{old[0]:08d}.ts').unlink(missing_ok=True)
                 target+=duration;time.sleep(max(0,target-time.monotonic()))
             with self.lock:
-                item.state='PLAYED' if item.complete else 'FAILED'
+                item.state='SKIPPED' if generation!=self.skip_generation else ('PLAYED' if item.complete else 'FAILED')
                 item.bytes=0;item.segments=[];self.current=None
             if item.folder and item.complete:shutil.rmtree(item.folder,ignore_errors=True)
 
@@ -220,7 +245,7 @@ class Service:
     def status(self):
         with self.lock:
             cache_stats=usage(self.root,self.limit)
-            return {'version':'0.4.0','prepare_only':self.prepare_only,'cache':cache_stats,'current':self.current,'pending_order':list(self.order),
+            return {'version':'0.4.0','prepare_only':self.prepare_only,'host_controlled':self.host_controlled,'requested':self.requested,'cache':cache_stats,'current':self.current,'pending_order':list(self.order),
                     'cache_bytes':sum(x.bytes for x in self.items.values()),'cache_limit_bytes':self.limit,
                     'items':{k:{'state':v.state,'title':v.title,'method':v.method,'encoding':v.encoding,
                                 'segments':len(v.segments),'prepared_seconds':round(v.prepared_seconds,2),

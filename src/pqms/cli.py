@@ -40,10 +40,17 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def do_POST(self):
-        if urlsplit(self.path).path!='/api/queue':self.respond(404,{'error':'Not found'});return
+        if urlsplit(self.path).path not in ('/api/queue','/api/play','/api/skip'):self.respond(404,{'error':'Not found'});return
         if not self.authorized():self.respond(401,{'error':'Unauthorized'});return
         try:
             data=self.read_json()
+            path=urlsplit(self.path).path
+            if path in ('/api/play','/api/skip'):
+                ident=data.get('id')
+                if not isinstance(ident,str):raise ValueError('id must be a string')
+                if path=='/api/play':self.server.service.request_play(ident)
+                else:self.server.service.skip(ident)
+                self.respond(200,{'id':ident,'state':'requested' if path=='/api/play' else 'skipped'});return
             if not isinstance(data.get('url'),str):raise ValueError('url must be a string')
             ident=self.server.service.add(data['url'])
             self.respond(202,{'id':ident,'state':'accepted'})
@@ -94,6 +101,7 @@ def main():
     p.add_argument('--experimental-zero-copy',action='store_true')
     p.add_argument('--test-window',type=parse_window)
     p.add_argument('--prepare-only',action='store_true')
+    p.add_argument('--host-controlled',action='store_true')
     p.add_argument('--headless',action='store_true')
     p.add_argument('--api-token',default=os.environ.get('PQMS_API_TOKEN',''))
     p.add_argument('--no-sponsorblock',action='store_true');p.add_argument('urls',nargs='*')
@@ -115,7 +123,7 @@ def main():
     for old in base.glob('partyqueue_v023_*'):
         if old.is_dir() and not old.is_symlink():shutil.rmtree(old)
     root=Path(tempfile.mkdtemp(prefix='partyqueue_v023_',dir=base))
-    svc=Service(root,args.cache_gb,args.window,args.encoder,not args.no_sponsorblock,args.experimental_zero_copy,args.test_window,args.prepare_only)
+    svc=Service(root,args.cache_gb,args.window,args.encoder,not args.no_sponsorblock,args.experimental_zero_copy,args.test_window,args.prepare_only,args.host_controlled)
     for url in args.urls:
         try:svc.add(url)
         except ValueError as exc:print('[INVALID]',exc)
