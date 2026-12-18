@@ -50,8 +50,11 @@ def encode_incrementally(source,output,duration,ranges,requested,work,on_progres
         for file in output.parent.glob('part_*.ts'):
             file.unlink(missing_ok=True)
         output.unlink(missing_ok=True)
-        command=encode_command(source,output,ranges,duration,fps,candidate)
-        start=time.monotonic();published=False;seen=0
+        actual_decode=decode_mode if candidate=="h264_vaapi" else "software"
+        command=encode_command(source,output,ranges,duration,fps,candidate,actual_decode)
+        start=time.monotonic();published=False;seen=0;cpu_ticks=0;peak_rss_kb=0
+        import os
+        ticks_per_second=os.sysconf("SC_CLK_TCK") if os.name=="posix" else 100
         # FFmpeg is the only writer. This thread only reads finalized playlist entries.
         with (work/'ffmpeg.log').open('w',encoding='utf-8') as log:
             process=subprocess.Popen(command,stdout=subprocess.DEVNULL,stderr=log)
@@ -80,7 +83,11 @@ def encode_incrementally(source,output,duration,ranges,requested,work,on_progres
                             '-i',str(output),'-map','0:v:0','-map','0:a:0','-f','null','-'],check=True)
             on_progress(available,True)
             return {'encoder':candidate,'hardware_encoding':candidate!='libx264',
-                    'hardware_decoding':False,'fps':round(fps,3),'gop':round(fps*2),
+                    'hardware_decoding':actual_decode=='vaapi','decode_mode':actual_decode,
+                      'ffmpeg_cpu_seconds':round(cpu_ticks/ticks_per_second,2),
+                      'ffmpeg_cpu_percent_one_core':round(100*cpu_ticks/ticks_per_second/max(.001,time.monotonic()-start),1),
+                      'ffmpeg_peak_rss_mib':round(peak_rss_kb/1024,1),
+                      'fps':round(fps,3),'gop':round(fps*2),
                     'elapsed_seconds':round(time.monotonic()-start,2),
                     'selection_reason':reason,'fallback':bool(errors),
                     'video_source_codec':video['codec_name'],'audio_source_codec':audio['codec_name'],

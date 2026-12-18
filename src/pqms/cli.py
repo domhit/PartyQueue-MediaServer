@@ -28,15 +28,17 @@ def main():
     p.add_argument('--port',type=int,default=8090);p.add_argument('--bind',default='0.0.0.0')
     p.add_argument('--cache');p.add_argument('--cache-gb',type=float,default=4);p.add_argument('--window',type=int,default=30)
     p.add_argument('--encoder',choices=['auto','software','qsv','vaapi'],default='auto')
+    p.add_argument('--decode-mode',choices=['software','vaapi'],default='software')
     p.add_argument('--no-sponsorblock',action='store_true');p.add_argument('urls',nargs='*')
     args=p.parse_args()
+    if args.decode_mode=="vaapi" and args.encoder!="vaapi":p.error("--decode-mode vaapi requires --encoder vaapi")
     if not 1024<=args.port<=65535 or args.cache_gb<.1 or args.window<8:p.error('Invalid port/cache/window')
     for binary in ('ffmpeg','ffprobe','yt-dlp'):
         if not shutil.which(binary):p.error(binary+' not found in PATH')
     base=Path(args.cache) if args.cache else Path(tempfile.gettempdir())
     if not base.is_dir():p.error('Cache directory must exist')
     root=Path(tempfile.mkdtemp(prefix='partyqueue_v023_',dir=base))
-    svc=Service(root,args.cache_gb,args.window,args.encoder,not args.no_sponsorblock)
+    svc=Service(root,args.cache_gb,args.window,args.encoder,not args.no_sponsorblock,args.decode_mode)
     for url in args.urls:
         try:svc.add(url)
         except ValueError as exc:print('[INVALID]',exc)

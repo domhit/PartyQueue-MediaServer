@@ -55,10 +55,10 @@ class Item:
     complete:bool=False
 
 class Service:
-    def __init__(self,root,cache_gb=4,window=30,encoder='auto',sponsor=True):
+    def __init__(self,root,cache_gb=4,window=30,encoder='auto',sponsor=True,decode_mode='software'):
         self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True)
         self.live_root=self.root/'live';self.live_root.mkdir(exist_ok=True)
-        self.limit=int(cache_gb*1024**3);self.window=window;self.encoder=encoder;self.sponsor=sponsor
+        self.limit=int(cache_gb*1024**3);self.window=window;self.encoder=encoder;self.sponsor=sponsor;self.decode_mode=decode_mode
         self.lock=threading.RLock();self.items={};self.order=[];self.current=None;self.selected=None
         self.live=deque();self.sequence=0;self.discontinuities_before=0;self.started=False;self.running=True
         self.todo=queue.Queue();self.scheduled=set();self.cache_warning=False
@@ -128,7 +128,7 @@ class Service:
                     item.state='READY_PARTIAL'
                     print('[READY_PARTIAL]',item.ident,round(item.prepared_seconds,2),'seconds',flush=True)
         work=folder/'hwcheck';work.mkdir(exist_ok=True)
-        item.encoding=encode_incrementally(source,output,duration,ranges,self.encoder,work,progress)
+        item.encoding=encode_incrementally(source,output,duration,ranges,self.encoder,work,progress,decode_mode=self.decode_mode)
         item.method=item.encoding['encoder']
         print('[ENCODING]',item.ident,json.dumps(item.encoding),flush=True)
         item.segments=segments(output);item.diagnostics=diagnose(item.segments)

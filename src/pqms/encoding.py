@@ -51,28 +51,36 @@ def has_cuts(ranges,duration):
     return bool(ranges and (len(ranges)>1 or ranges[0][0]>.05 or ranges[0][1]<duration-.05))
 
 
-def video_filter(ranges, duration, fps):
+def video_filter(ranges, duration, fps, decode_mode="software"):
     """Filtergraph: precise trims then one continuous CFR video and audio timeline."""
+    prefix = '[0:v]hwdownload,format=nv12,format=yuv420p[vhost];' if decode_mode == 'vaapi' else ''
+    source = '[vhost]' if decode_mode == 'vaapi' else '[0:v]'
     if not has_cuts(ranges,duration):
-        return '[0:v]setpts=PTS-STARTPTS[vcut];[0:a]asetpts=PTS-STARTPTS[acut]'
+        return prefix + source + 'setpts=PTS-STARTPTS[vcut];[0:a]asetpts=PTS-STARTPTS[acut]'
     pieces=[]
+    if decode_mode == 'vaapi':
+        pieces.append(prefix.rstrip(';'))
+        pieces.append(source+'split='+str(len(ranges))+''.join('[vsrc'+str(i)+']' for i in range(len(ranges))))
     for i,(start,end) in enumerate(ranges):
-        pieces.extend([f'[0:v]trim=start={start:.6f}:end={end:.6f},setpts=PTS-STARTPTS[v{i}]',
+        pieces.extend([f'{("[vsrc"+str(i)+"]") if decode_mode == "vaapi" else "[0:v]"}trim=start={start:.6f}:end={end:.6f},setpts=PTS-STARTPTS[v{i}]',
                        f'[0:a]atrim=start={start:.6f}:end={end:.6f},asetpts=PTS-STARTPTS[a{i}]'])
     joined=''.join(f'[v{i}][a{i}]' for i in range(len(ranges)))
     pieces.append(f'{joined}concat=n={len(ranges)}:v=1:a=1[vcut][acut]')
     return ';'.join(pieces)
 
 
-def encode_command(source, output, ranges, duration, fps, encoder):
+def encode_command(source, output, ranges, duration, fps, encoder, decode_mode="software"):
     gop=max(1,round(fps*2))
-    graph=video_filter(ranges,duration,fps)
+    if decode_mode not in ("software", "vaapi"): raise ValueError("Invalid decode mode")
+    if decode_mode == "vaapi" and encoder != "h264_vaapi": raise ValueError("VAAPI decoding requires VAAPI encoding")
+    graph=video_filter(ranges,duration,fps,decode_mode)
     # CFR normalization also handles source frame-rate variation. No upscaling.
     graph+=f';[vcut]fps={fps:.6f},format=yuv420p,setpts=PTS-STARTPTS[vout];[acut]aresample=48000:async=1:first_pts=0,asetpts=PTS-STARTPTS[aout]'
     if encoder=='h264_vaapi':
         graph=graph.replace('setpts=PTS-STARTPTS[vout]', 'setpts=PTS-STARTPTS,format=nv12,hwupload[vout]')
     cmd=['ffmpeg','-hide_banner','-loglevel','error','-y']
     if encoder=='h264_vaapi':cmd+=['-vaapi_device','/dev/dri/renderD128']
+    if decode_mode=='vaapi':cmd+=['-hwaccel','vaapi','-hwaccel_output_format','vaapi']
     cmd+=['-i',str(source),'-filter_complex',graph,'-map','[vout]','-map','[aout]',
           '-c:v',encoder]
     if encoder=='libx264':cmd+=['-preset','veryfast','-crf','22']
