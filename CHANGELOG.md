@@ -1,3 +1,12 @@
+## Changelog
+
+### v0.4.0
+- LAN HTTP API: POST /api/queue, PUT /api/queue/order, GET /api/status, /api/items, /api/health.
+- Authenticated mutation via X-API-Key; headless mode and systemd service template.
+- Startup cleanup of abandoned session directories with single-instance lock.
+- Zero-copy VAAPI is the CT108 deployment default; baseline remains selectable.
+- Existing incremental HLS, SponsorBlock, cache accounting and diagnostic modes retained.
+
 # Changelog
 
 ## v0.3.1 (experimental)

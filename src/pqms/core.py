@@ -38,6 +38,20 @@ def diagnose(segs):
             'over_4s':sum(d>4 for d in durations),
             'long_segments':[(p.name,round(d,3)) for p,d in segs if d>4]}
 
+def intersect_window(ranges,window,duration):
+    if window is None:return ranges
+    a,b=window
+    if not 0<=a<b<=duration+0.001:raise ValueError('Test window outside video')
+    result=[(max(a,x),min(b,y)) for x,y in (ranges or [(0,duration)])]
+    return [(x,y) for x,y in result if y-x>=0.001]
+
+def window_mapping(ranges):
+    result=[];t=0.0
+    for a,b in ranges:
+        result.append({'source_start':round(a,3),'source_end':round(b,3),'output_start':round(t,3),'output_end':round(t+b-a,3)})
+        t+=b-a
+    return result
+
 @dataclass
 class Item:
     ident:str
@@ -55,15 +69,15 @@ class Item:
     complete:bool=False
 
 class Service:
-    def __init__(self,root,cache_gb=4,window=30,encoder='auto',sponsor=True):
+    def __init__(self,root,cache_gb=4,window=30,encoder='auto',sponsor=True,zero_copy=False,test_window=None,prepare_only=False):
         self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True)
         self.live_root=self.root/'live';self.live_root.mkdir(exist_ok=True)
-        self.limit=int(cache_gb*1024**3);self.window=window;self.encoder=encoder;self.sponsor=sponsor
+        self.limit=int(cache_gb*1024**3);self.window=window;self.encoder=encoder;self.sponsor=sponsor;self.zero_copy=zero_copy;self.test_window=test_window;self.prepare_only=prepare_only
         self.lock=threading.RLock();self.items={};self.order=[];self.current=None;self.selected=None
         self.live=deque();self.sequence=0;self.discontinuities_before=0;self.started=False;self.running=True
         self.todo=queue.Queue();self.scheduled=set();self.cache_warning=False
         threading.Thread(target=self._prep_loop,daemon=True).start()
-        threading.Thread(target=self._play_loop,daemon=True).start()
+        if not self.prepare_only:threading.Thread(target=self._play_loop,daemon=True).start()
 
     def add(self,url):
         ident=video_id(url)
@@ -117,6 +131,10 @@ class Service:
         cats={'sponsor','selfpromo','interaction','music_offtopic','intro','outro'}
         ranges=retained_ranges(duration,chapters,cats) if self.sponsor and duration else []
         if self.sponsor and chapters and not ranges:raise RuntimeError('SponsorBlock removes entire video')
+        if self.test_window is not None:
+            ranges=intersect_window(ranges,self.test_window,duration)
+            if not ranges:raise RuntimeError('No retained media in test window')
+            print('[TEST WINDOW]',item.ident,json.dumps({'source_window':self.test_window,'retained':window_mapping(ranges),'expected_seconds':round(sum(b-a for a,b in ranges),3)}),flush=True)
         hls=folder/'hls';hls.mkdir(exist_ok=True);output=hls/'index.m3u8'
         def progress(available, complete):
             with self.lock:
@@ -128,7 +146,7 @@ class Service:
                     item.state='READY_PARTIAL'
                     print('[READY_PARTIAL]',item.ident,round(item.prepared_seconds,2),'seconds',flush=True)
         work=folder/'hwcheck';work.mkdir(exist_ok=True)
-        item.encoding=encode_incrementally(source,output,duration,ranges,self.encoder,work,progress)
+        item.encoding=encode_incrementally(source,output,duration,ranges,self.encoder,work,progress,zero_copy=self.zero_copy)
         item.method=item.encoding['encoder']
         print('[ENCODING]',item.ident,json.dumps(item.encoding),flush=True)
         item.segments=segments(output);item.diagnostics=diagnose(item.segments)
@@ -202,7 +220,7 @@ class Service:
     def status(self):
         with self.lock:
             cache_stats=usage(self.root,self.limit)
-            return {'version':'0.3.1','cache':cache_stats,'current':self.current,'pending_order':list(self.order),
+            return {'version':'0.4.0','prepare_only':self.prepare_only,'cache':cache_stats,'current':self.current,'pending_order':list(self.order),
                     'cache_bytes':sum(x.bytes for x in self.items.values()),'cache_limit_bytes':self.limit,
                     'items':{k:{'state':v.state,'title':v.title,'method':v.method,'encoding':v.encoding,
                                 'segments':len(v.segments),'prepared_seconds':round(v.prepared_seconds,2),

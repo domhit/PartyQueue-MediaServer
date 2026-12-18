@@ -86,6 +86,27 @@ def encode_command(source, output, ranges, duration, fps, encoder):
     return cmd
 
 
+def ffconcat_text(source,ranges):
+    path=str(Path(source).resolve())
+    if "\n" in path or "\r" in path:raise ValueError('Invalid path')
+    escaped=path.replace("'", "'\\''")
+    lines=['ffconcat version 1.0']
+    for a,b in ranges:
+        lines.extend([f"file '{escaped}'",f'inpoint {a:.6f}',f'outpoint {b:.6f}'])
+    return '\n'.join(lines)+'\n'
+
+def zero_copy_command(source,output,fps,concat=None):
+    gop=max(1,round(fps*2))
+    cmd=['ffmpeg','-hide_banner','-loglevel','error','-y','-vaapi_device','/dev/dri/renderD128','-hwaccel','vaapi','-hwaccel_output_format','vaapi']
+    cmd+=['-f','concat','-safe','0','-i',str(concat)] if concat else ['-i',str(source)]
+    cmd+=['-map','0:v:0','-map','0:a:0','-vf','scale_vaapi=w=1920:h=1080:format=nv12',
+          '-c:v','h264_vaapi','-qp','23','-flags','+cgop','-g',str(gop),'-keyint_min',str(gop),
+          '-force_key_frames','expr:gte(t,n_forced*2)','-c:a','aac','-b:a','192k','-ar','48000','-ac','2',
+          '-af','aresample=async=1:first_pts=0','-avoid_negative_ts','make_zero',
+          '-f','hls','-hls_time','2','-hls_list_size','0',
+          '-hls_segment_filename',str(output.parent/'part_%05d.ts'),str(output)]
+    return cmd
+
 def quicksync_test(encoder, folder):
     """Real 2-second hardware encoder test; avoids trusting encoder listing."""
     folder.mkdir(parents=True,exist_ok=True)

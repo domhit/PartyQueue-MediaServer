@@ -103,3 +103,7 @@ Windows PowerShell, with an existing RAM disk mounted at `R:`:
 For Proxmox Linux LXC/Docker, use a 4-8 GiB tmpfs mount and separate CPU/memory constraints so OPNsense is protected. Do not run the production service until the filesystem-full and memory-pressure behavior is tested.
 
 **Still pending:** partial YouTube source download (currently complete first), concurrent download/encoding workers, guaranteed uninterrupted fallback when no prepared title is ready, actual PartyQueue adapter, synchronization and audio-only output.
+
+
+### v0.4.0 LAN API and headless deployment
+See `docs/DEPLOY_CT108.md`. API mutations require `X-API-Key`. The HLS stream remains LAN-only.
