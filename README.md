@@ -115,3 +115,6 @@ Export cookies from an account with legitimate access as a Netscape cookies.txt 
 
 ## Pipeline update (develop)
 MediaServer 0.4.3: one downloader and one encoder run concurrently, with two in-flight slots. PartyQueue 4.7.4: synchronizes preparation order on vote and admin priority changes; keeps two ready base titles as reserve when possible. Restart both services after deployment.
+
+### v0.4.4
+Completed PLAYED/SKIPPED entries are bounded to the 40 most recent in /api/status; unavailable and failed items remain for diagnosis. Repeated IDs can be requeued after cache deletion.

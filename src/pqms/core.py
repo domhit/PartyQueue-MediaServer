@@ -79,6 +79,7 @@ class Service:
         self.live=deque();self.sequence=0;self.discontinuities_before=0;self.started=False;self.running=True
         self.todo=queue.Queue();self.scheduled=set();self.cache_warning=False;self.play_position=0.0;self.play_duration=0.0
         self.encode_todo=queue.Queue()
+        self.terminal_limit=40
         self.pipeline_slots=threading.BoundedSemaphore(2)
         threading.Thread(target=self._encode_loop,daemon=True).start()
         threading.Thread(target=self._prep_loop,daemon=True).start()
@@ -93,7 +94,7 @@ class Service:
         with self.lock:
             if ident not in self.items:self.items[ident]=Item(ident,url)
             item=self.items[ident]
-            if item.state in ('PLAYED','SKIPPED'):
+            if item.state in ('PLAYED','SKIPPED','EVICTED'):
                 # A played item has been removed from cache; prepare it again.
                 item=Item(ident,url);self.items[ident]=item
             if ident not in self.order and ident!=self.current:self.order.append(ident)
@@ -306,8 +307,11 @@ class Service:
 
     def status(self):
         with self.lock:
+            terminal=[k for k,v in self.items.items() if v.state in ('PLAYED','SKIPPED') and k not in self.order and k!=self.current and k!=self.requested and k not in self.scheduled]
+            for k in terminal[:-self.terminal_limit]:
+                del self.items[k]
             cache_stats=usage(self.root,self.limit)
-            return {'version':'0.4.3','prepare_only':self.prepare_only,'host_controlled':self.host_controlled,'requested':self.requested,'cache':cache_stats,'current':self.current,'play_position_seconds':round(self.play_position,2),'play_duration_seconds':round(self.play_duration,2),'pending_order':list(self.order),
+            return {'version':'0.4.4','prepare_only':self.prepare_only,'host_controlled':self.host_controlled,'requested':self.requested,'cache':cache_stats,'current':self.current,'play_position_seconds':round(self.play_position,2),'play_duration_seconds':round(self.play_duration,2),'pending_order':list(self.order),
                     'cache_bytes':sum(x.bytes for x in self.items.values()),'cache_limit_bytes':self.limit,
                     'items':{k:{'state':v.state,'title':v.title,'method':v.method,'encoding':v.encoding,
                                 'segments':len(v.segments),'prepared_seconds':round(v.prepared_seconds,2),

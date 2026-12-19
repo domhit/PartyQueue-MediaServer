@@ -1,3 +1,8 @@
+### v0.4.4 (develop)
+- Bound completed PLAYED/SKIPPED status records to 40; keep pending, active, failed and unavailable diagnostics.
+- Requeue previously played, skipped or evicted media for fresh preparation.
+- No changes to VAAPI or download/encode concurrency.
+
 ### v0.4.1 (develop)
 - Playback position and media duration in /api/status; host-controlled replays reprepare media.
 - Prioritized pending preparation order; existing VAAPI Zero-Copy and HLS kept.
