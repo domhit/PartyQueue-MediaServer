@@ -122,3 +122,5 @@ Completed PLAYED/SKIPPED entries are bounded to the 40 most recent in /api/statu
 
 ### Cookies (0.4.5)
 Default downloads are anonymous; only explicit age/login failures retry once with cookies. Set `PQMS_YOUTUBE_COOKIES=/etc/partyqueue-youtube-cookies.txt`. Authenticated endpoints: GET `/api/cookies/status`, POST `/api/cookies/check`, POST `/api/cookies/upload` (raw Netscape text, <=1 MiB). All require `X-API-Key`. A background check runs every 24 hours against `_EVKy35L7MM`. Ensure the service user can replace the cookie file in its parent directory.
+
+`/api/status` reports `auth_method` per item (`ANONYMOUS`, `COOKIE_FALLBACK`, `PENDING`). This is independent of the encoder `method`.

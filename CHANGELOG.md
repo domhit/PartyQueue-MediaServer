@@ -1,3 +1,6 @@
+## 0.4.6
+- Per-video auth_method ANONYMOUS / COOKIE_FALLBACK / PENDING exposed in status.
+
 ## 0.4.5
 - Anonymous-first yt-dlp with authenticated fallback, useful download errors, daily cookie check and secure upload API.
 

@@ -63,6 +63,7 @@ class Item:
     segments:list=field(default_factory=list)
     bytes:int=0
     method:str=''
+    auth_method:str='PENDING'
     encoding:dict=field(default_factory=dict)
     diagnostics:dict=field(default_factory=dict)
     error:str=''
@@ -216,12 +217,14 @@ class Service:
             item.state='DOWNLOADING'
             run([*opts,'--no-playlist','-f',fmt,'--merge-output-format','mkv','-o',str(folder/'source.%(ext)s'),item.url])
             return meta,duration
+        item.auth_method='ANONYMOUS'
         try:meta,duration=attempt(False)
         except RuntimeError as exc:
             if not cookies or not needs_auth(str(exc)):raise
             # Clean any partial anonymous files before the one authenticated retry.
             for f in folder.glob('source.*'):
                 if f.is_file():f.unlink()
+            item.auth_method='COOKIE_FALLBACK'
             meta,duration=attempt(True)
         sources=[p for p in folder.glob('source.*') if p.suffix.lower() in ('.mkv','.mp4','.webm')]
         if not sources:raise RuntimeError('Source file not found')
@@ -330,8 +333,8 @@ class Service:
             for k in terminal[:-self.terminal_limit]:
                 del self.items[k]
             cache_stats=usage(self.root,self.limit)
-            return {'version':'0.4.5','prepare_only':self.prepare_only,'host_controlled':self.host_controlled,'requested':self.requested,'cache':cache_stats,'current':self.current,'play_position_seconds':round(self.play_position,2),'play_duration_seconds':round(self.play_duration,2),'pending_order':list(self.order),
+            return {'version':'0.4.6','prepare_only':self.prepare_only,'host_controlled':self.host_controlled,'requested':self.requested,'cache':cache_stats,'current':self.current,'play_position_seconds':round(self.play_position,2),'play_duration_seconds':round(self.play_duration,2),'pending_order':list(self.order),
                     'cache_bytes':sum(x.bytes for x in self.items.values()),'cache_limit_bytes':self.limit,
-                    'items':{k:{'state':v.state,'title':v.title,'method':v.method,'encoding':v.encoding,
+                    'items':{k:{'state':v.state,'title':v.title,'method':v.method,'auth_method':v.auth_method,'encoding':v.encoding,
                                 'segments':len(v.segments),'prepared_seconds':round(v.prepared_seconds,2),
                                 'complete':v.complete,'duration_seconds':round(v.duration_seconds,2),'error':v.error,'diagnostics':v.diagnostics} for k,v in self.items.items()}}
