@@ -5,6 +5,7 @@ from dataclasses import dataclass,field
 import json,math,queue,re,shutil,subprocess,threading,time,os
 from pathlib import Path
 from urllib.parse import urlsplit,parse_qs
+from .cookies import needs_auth
 from .encoding import retained_ranges
 from .incremental import encode_incrementally
 from .cache import usage, evict_to_budget
@@ -196,17 +197,35 @@ class Service:
 
     def _download(self,item):
         folder=self.root/('item_'+item.ident);folder.mkdir(exist_ok=True);item.folder=folder
-        item.state='RESOLVING'
-        meta=json.loads(self._run_metadata(['yt-dlp','--no-config',*self._cookies(),'--no-playlist','--dump-single-json','--skip-download','--sponsorblock-mark','all',item.url],check=True,capture_output=True,text=True).stdout)
-        item.title=meta.get('title') or item.ident
-        duration=float(meta.get('duration') or 0);item.duration_seconds=duration
-        item.state='DOWNLOADING'
         fmt='bv*[height<=1080][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=1080]+ba/b[height<=1080]'
-        subprocess.run(['yt-dlp','--no-config',*self._cookies(),'--no-playlist','-f',fmt,'--merge-output-format','mkv','-o',str(folder/'source.%(ext)s'),item.url],check=True)
+        cookies=self._cookies()
+        def run(args):
+            proc=subprocess.run(['yt-dlp','--no-config',*args],capture_output=True,text=True,check=False)
+            if proc.returncode:
+                # Last diagnostic lines, not the entire command or cookie contents.
+                lines=[line.strip() for line in (proc.stderr or '').splitlines() if line.strip()]
+                errors=[line for line in lines if 'ERROR:' in line]
+                raise RuntimeError((errors[-1] if errors else (lines[-1] if lines else 'yt-dlp exited with code '+str(proc.returncode)))[:600])
+            return proc
+        def attempt(auth):
+            opts=cookies if auth else []
+            item.state='RESOLVING'
+            meta=json.loads(run([*opts,'--no-playlist','--dump-single-json','--skip-download','--sponsorblock-mark','all',item.url]).stdout)
+            item.title=meta.get('title') or item.ident
+            duration=float(meta.get('duration') or 0);item.duration_seconds=duration
+            item.state='DOWNLOADING'
+            run([*opts,'--no-playlist','-f',fmt,'--merge-output-format','mkv','-o',str(folder/'source.%(ext)s'),item.url])
+            return meta,duration
+        try:meta,duration=attempt(False)
+        except RuntimeError as exc:
+            if not cookies or not needs_auth(str(exc)):raise
+            # Clean any partial anonymous files before the one authenticated retry.
+            for f in folder.glob('source.*'):
+                if f.is_file():f.unlink()
+            meta,duration=attempt(True)
         sources=[p for p in folder.glob('source.*') if p.suffix.lower() in ('.mkv','.mp4','.webm')]
         if not sources:raise RuntimeError('Source file not found')
-        source=sources[0]
-        return source,meta,duration,folder
+        return sources[0],meta,duration,folder
 
     def _encode(self,item,context):
         source,meta,duration,folder=context
@@ -311,7 +330,7 @@ class Service:
             for k in terminal[:-self.terminal_limit]:
                 del self.items[k]
             cache_stats=usage(self.root,self.limit)
-            return {'version':'0.4.4','prepare_only':self.prepare_only,'host_controlled':self.host_controlled,'requested':self.requested,'cache':cache_stats,'current':self.current,'play_position_seconds':round(self.play_position,2),'play_duration_seconds':round(self.play_duration,2),'pending_order':list(self.order),
+            return {'version':'0.4.5','prepare_only':self.prepare_only,'host_controlled':self.host_controlled,'requested':self.requested,'cache':cache_stats,'current':self.current,'play_position_seconds':round(self.play_position,2),'play_duration_seconds':round(self.play_duration,2),'pending_order':list(self.order),
                     'cache_bytes':sum(x.bytes for x in self.items.values()),'cache_limit_bytes':self.limit,
                     'items':{k:{'state':v.state,'title':v.title,'method':v.method,'encoding':v.encoding,
                                 'segments':len(v.segments),'prepared_seconds':round(v.prepared_seconds,2),

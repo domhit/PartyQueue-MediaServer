@@ -3,6 +3,7 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.parse import urlsplit
 from .core import Service
+from .cookies import CookieManager
 
 def parse_window(value):
     import math
@@ -40,11 +41,20 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def do_POST(self):
-        if urlsplit(self.path).path not in ('/api/queue','/api/play','/api/skip'):self.respond(404,{'error':'Not found'});return
+        if urlsplit(self.path).path not in ('/api/queue','/api/play','/api/skip','/api/cookies/check','/api/cookies/upload'):self.respond(404,{'error':'Not found'});return
         if not self.authorized():self.respond(401,{'error':'Unauthorized'});return
         try:
-            data=self.read_json()
             path=urlsplit(self.path).path
+            if path=='/api/cookies/check':
+                self.respond(200,self.server.cookies.check());return
+            if path=='/api/cookies/upload':
+                length=self.headers.get('Content-Length','')
+                if not length.isdigit() or not 0<int(length)<=1024*1024:
+                    self.respond(413,{'error':'Cookie-Datei muss 1 bis 1048576 Bytes groß sein'});return
+                try:self.respond(200,self.server.cookies.upload(self.rfile.read(int(length))))
+                except (ValueError,OSError) as exc:self.respond(400,{'error':str(exc)})
+                return
+            data=self.read_json()
             if path in ('/api/play','/api/skip'):
                 ident=data.get('id')
                 if not isinstance(ident,str):raise ValueError('id must be a string')
@@ -71,10 +81,13 @@ class Handler(BaseHTTPRequestHandler):
         svc=self.server.service;path=urlsplit(self.path).path
         if path in ('/status','/api/status'):
             self.respond(200,svc.status());return
+        if path=='/api/cookies/status':
+            if not self.authorized():self.respond(401,{'error':'Unauthorized'});return
+            self.respond(200,self.server.cookies.status());return
         if path=='/api/items':
             self.respond(200,svc.status()['items']);return
         if path=='/api/health':
-            self.respond(200,{'ok':True,'version':'0.4.4','running':svc.running});return
+            self.respond(200,{'ok':True,'version':'0.4.5','running':svc.running});return
         if path=='/live.m3u8':
             if not svc.started:self.send_error(503,'Preparing stream');return
             data,mime=svc.playlist(),'application/vnd.apple.mpegurl'
@@ -94,7 +107,7 @@ class Handler(BaseHTTPRequestHandler):
             super().log_message(fmt,*args)
 
 def main():
-    p=argparse.ArgumentParser(description='PartyQueue MediaServer 0.4.4')
+    p=argparse.ArgumentParser(description='PartyQueue MediaServer 0.4.5')
     p.add_argument('--port',type=int,default=8090);p.add_argument('--bind',default='0.0.0.0')
     p.add_argument('--cache');p.add_argument('--cache-gb',type=float,default=4);p.add_argument('--window',type=int,default=30)
     p.add_argument('--encoder',choices=['auto','software','qsv','vaapi'],default='auto')
@@ -127,7 +140,7 @@ def main():
     for url in args.urls:
         try:svc.add(url)
         except ValueError as exc:print('[INVALID]',exc)
-    server=ThreadingHTTPServer((args.bind,args.port),Handler);server.service=svc;server.api_token=args.api_token
+    server=ThreadingHTTPServer((args.bind,args.port),Handler);server.service=svc;server.api_token=args.api_token;server.cookies=CookieManager()
     threading.Thread(target=server.serve_forever,daemon=True).start()
     print('Cache:',root,'\nStream: http://LAPTOP-IP:'+str(args.port)+'/live.m3u8')
     print('Commands: YouTube URL | status | order ID,ID,... | quit')

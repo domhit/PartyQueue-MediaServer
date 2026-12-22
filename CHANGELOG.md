@@ -1,3 +1,6 @@
+## 0.4.5
+- Anonymous-first yt-dlp with authenticated fallback, useful download errors, daily cookie check and secure upload API.
+
 ### v0.4.4 (develop)
 - Bound completed PLAYED/SKIPPED status records to 40; keep pending, active, failed and unavailable diagnostics.
 - Requeue previously played, skipped or evicted media for fresh preparation.
