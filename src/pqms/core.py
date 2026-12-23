@@ -166,7 +166,7 @@ class Service:
                 with self.lock:
                     target=self.items[ident]
                     msg=str(exc).lower()
-                    target.state=('UNAVAILABLE' if any(x in msg for x in ('video unavailable','private video','has been removed','not available anymore','does not exist','blocked due to the claimed content','copyright')) else 'AUTH_REQUIRED' if any(x in msg for x in ('sign in to confirm your age','age-restricted','age restricted','inappropriate for some users')) else 'FAILED')
+                    target.state=('UNAVAILABLE' if any(x in msg for x in ('video unavailable','private video','has been removed','not available anymore','does not exist','blocked due to the claimed content','copyright')) else 'AUTH_REQUIRED' if any(x in msg for x in ('sign in to confirm your age','age-restricted','age restricted','inappropriate for some users','not a bot')) else 'FAILED')
                     target.error=str(exc)[:600]
                     target.retry_after=time.time()+600 if target.state=='FAILED' else 0
                 print('[FAILED]',ident,str(exc),flush=True)
@@ -333,7 +333,7 @@ class Service:
             for k in terminal[:-self.terminal_limit]:
                 del self.items[k]
             cache_stats=usage(self.root,self.limit)
-            return {'version':'0.4.6','prepare_only':self.prepare_only,'host_controlled':self.host_controlled,'requested':self.requested,'cache':cache_stats,'current':self.current,'play_position_seconds':round(self.play_position,2),'play_duration_seconds':round(self.play_duration,2),'pending_order':list(self.order),
+            return {'version':'0.4.7','prepare_only':self.prepare_only,'host_controlled':self.host_controlled,'requested':self.requested,'selected':self.selected,'cache':cache_stats,'current':self.current,'play_position_seconds':round(self.play_position,2),'play_duration_seconds':round(self.play_duration,2),'pending_order':list(self.order),
                     'cache_bytes':sum(x.bytes for x in self.items.values()),'cache_limit_bytes':self.limit,
                     'items':{k:{'state':v.state,'title':v.title,'method':v.method,'auth_method':v.auth_method,'encoding':v.encoding,
                                 'segments':len(v.segments),'prepared_seconds':round(v.prepared_seconds,2),

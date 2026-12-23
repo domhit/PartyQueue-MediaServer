@@ -4,8 +4,11 @@ from pathlib import Path
 
 AGE_MARKERS=('sign in to confirm your age','confirm your age','age-restricted','age restricted','inappropriate for some users')
 def needs_auth(message):
-    msg=message.lower()
-    return any(x in msg for x in AGE_MARKERS) or 'sign in to confirm you are not a bot' in msg
+    import re,unicodedata
+    msg=unicodedata.normalize('NFKC',message).lower().replace('’',"'").replace('`',"'")
+    msg=re.sub(r"\byou[' ]re\b",'you are',msg)
+    msg=re.sub(r'\s+',' ',msg)
+    return any(x in msg for x in AGE_MARKERS) or ('not a bot' in msg and ('sign in' in msg or 'confirm' in msg))
 
 def valid_format(data):
     if not 0<len(data)<=1024*1024 or b'\x00' in data:return False
