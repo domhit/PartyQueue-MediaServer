@@ -33,7 +33,7 @@ def completed_segments(playlist: Path):
 
 
 def encode_incrementally(source,output,duration,ranges,requested,work,on_progress,
-                         *,min_ready=15.0,poll_interval=.2,zero_copy=False):
+                         *,min_ready=15.0,poll_interval=.2,zero_copy=False,cancel_event=None):
     """Call on_progress(list, complete=False) as segments appear.
 
     Hardware fallback is safe only before partial output is published.
@@ -64,6 +64,11 @@ def encode_incrementally(source,output,duration,ranges,requested,work,on_progres
         with (work/'ffmpeg.log').open('w',encoding='utf-8') as log:
             process=subprocess.Popen(command,stdout=subprocess.DEVNULL,stderr=log)
             while process.poll() is None:
+                if cancel_event is not None and cancel_event.is_set():
+                    process.terminate()
+                    try:process.wait(timeout=2)
+                    except subprocess.TimeoutExpired:process.kill();process.wait()
+                    raise RuntimeError('Flush cancelled FFmpeg')
                 available=completed_segments(output)
                 if len(available)>seen:
                     seen=len(available)
@@ -84,6 +89,7 @@ def encode_incrementally(source,output,duration,ranges,requested,work,on_progres
                 raise RuntimeError(f'FFmpeg exit {code}: {(work/"ffmpeg.log").read_text(errors="replace")[-500:]}')
             stats=validate_hls(output,max_seconds=4.0)
             # Full decode validation is performed before READY_FULL.
+            if cancel_event is not None and cancel_event.is_set():raise RuntimeError('Flush cancelled validation')
             subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-xerror',
                             '-i',str(output),'-map','0:v:0','-map','0:a:0','-f','null','-'],check=True)
             on_progress(available,True)

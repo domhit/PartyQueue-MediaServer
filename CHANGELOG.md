@@ -1,4 +1,8 @@
-### 0.4.7
+# 0.4.8
+
+- Authenticated POST /api/flush: cancels active playback and preparation, waits for writers, clears HLS segments and cache items; preserves cookies and settings. Returns 503 on timeout.
+
+### 0.4.8
 - Normalize typographic and ASCII contractions in YouTube bot-auth detection.
 - Expose selected playback ID for recovery diagnostics.
 

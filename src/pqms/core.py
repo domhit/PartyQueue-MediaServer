@@ -81,6 +81,8 @@ class Service:
         self.live=deque();self.sequence=0;self.discontinuities_before=0;self.started=False;self.running=True
         self.todo=queue.Queue();self.scheduled=set();self.cache_warning=False;self.play_position=0.0;self.play_duration=0.0
         self.encode_todo=queue.Queue()
+        self.flushing=False;self.flush_epoch=0;self.cancel_event=threading.Event()
+        self.active_downloads=0;self.active_encodes=0
         self.terminal_limit=40
         self.pipeline_slots=threading.BoundedSemaphore(2)
         threading.Thread(target=self._encode_loop,daemon=True).start()
@@ -91,9 +93,49 @@ class Service:
         path=os.environ.get('PQMS_YOUTUBE_COOKIES','').strip()
         return ['--cookies',path] if path and Path(path).is_file() else []
 
+    def flush(self, timeout=30):
+        """Cancel the active session and wait for writers before deleting cached files.
+
+        Fail closed on timeout: no new work is accepted until a later flush succeeds.
+        """
+        with self.lock:
+            self.flushing=True
+            self.cancel_event.set()
+            self.flush_epoch+=1
+            self.skip_generation+=1
+            self.requested=None
+        deadline=time.monotonic()+timeout
+        while time.monotonic()<deadline:
+            with self.lock:
+                idle=(not self.active_downloads and not self.active_encodes
+                      and self.current is None and self.selected is None)
+            if idle:break
+            time.sleep(.05)
+        else:
+            raise RuntimeError('Flush timeout: preparation or playback still active')
+        with self.lock:
+            # Invalidate any stale queue entries already fetched by worker threads.
+            self.items.clear();self.order.clear();self.scheduled.clear()
+            for jobs in (self.todo,self.encode_todo):
+                while True:
+                    try:jobs.get_nowait();jobs.task_done()
+                    except queue.Empty:break
+            self.live.clear();self.started=False;self.sequence=0
+            self.discontinuities_before=0;self.play_position=0.0;self.play_duration=0.0
+            self.current=None;self.selected=None;self.requested=None
+            # Only cache directories managed by this service are deleted.
+            for path in self.root.glob('item_*'):
+                if path.is_dir():shutil.rmtree(path)
+            for path in self.live_root.glob('seg_*.ts'):
+                path.unlink()
+            self.cancel_event=threading.Event()
+            self.flushing=False
+            return {'ok':True,'current':None,'pending_order':[],'items':0}
+
     def add(self,url):
         ident=video_id(url)
         with self.lock:
+            if self.flushing:raise ValueError('MediaServer is flushing')
             if ident not in self.items:self.items[ident]=Item(ident,url)
             item=self.items[ident]
             if item.state in ('PLAYED','SKIPPED','EVICTED'):
@@ -101,16 +143,18 @@ class Service:
                 item=Item(ident,url);self.items[ident]=item
             if ident not in self.order and ident!=self.current:self.order.append(ident)
             if item.state in ('QUEUED','EVICTED') and ident not in self.scheduled:
-                item.state='PENDING';self.scheduled.add(ident);self.todo.put(ident)
+                item.state='PENDING';self.scheduled.add(ident);self.todo.put((self.flush_epoch,ident))
         return ident
 
     def reorder(self,ids):
         with self.lock:
+            if self.flushing:raise ValueError('MediaServer is flushing')
             if len(ids)!=len(set(ids)) or set(ids)!=set(self.order):raise ValueError('Specify each pending ID exactly once')
             self.order=list(ids)
 
     def request_play(self, ident):
         with self.lock:
+            if self.flushing:raise ValueError('MediaServer is flushing')
             if not self.host_controlled:raise ValueError('Host control is not enabled')
             if ident not in self.items:raise ValueError('Unknown video ID')
             if self.current == ident:return
@@ -132,22 +176,27 @@ class Service:
 
     def _prep_loop(self):
         while self.running:
-            try:ident=self.todo.get(timeout=.3)
+            try:job_epoch,ident=self.todo.get(timeout=.3)
             except queue.Empty:continue
             # Select the highest-priority pending job at each idle worker boundary.
             with self.lock:
-                candidates=[ident]
+                candidates=[(job_epoch,ident)]
                 while True:
                     try:candidates.append(self.todo.get_nowait())
                     except queue.Empty:break
-                candidates.sort(key=lambda x:self.order.index(x) if x in self.order else len(self.order)+1)
-                ident=candidates.pop(0)
+                candidates.sort(key=lambda x:self.order.index(x[1]) if x[1] in self.order else len(self.order)+1)
+                job_epoch,ident=candidates.pop(0)
                 for waiting in candidates:
                     self.todo.put(waiting)
                     self.todo.task_done()
             self.pipeline_slots.acquire()
-            handed_off=False
+            handed_off=False;active=False
             try:
+                with self.lock:
+                    if self.flushing or job_epoch!=self.flush_epoch or ident not in self.items:
+                        continue
+                    self.active_downloads+=1;active=True
+                    cancel=self.cancel_event
                 # Proactive eviction before the next download. In-flight writers
                 # remain protected; the external RAM-disk quota is the hard bound.
                 self.evict()
@@ -159,18 +208,23 @@ class Service:
                     if ident not in self.order and ident!=self.current and ident!=self.requested:
                         continue
                     item=self.items[ident]
-                context=self._download(item)
-                self.encode_todo.put((ident,item,context))
+                context=self._download(item,cancel)
+                if cancel.is_set():raise RuntimeError('Flush cancelled download')
+                self.encode_todo.put((ident,item,context,job_epoch,cancel))
                 handed_off=True
             except Exception as exc:
                 with self.lock:
-                    target=self.items[ident]
+                    target=self.items.get(ident)
+                    if target is None or self.flushing or job_epoch!=self.flush_epoch:
+                        continue
                     msg=str(exc).lower()
                     target.state=('UNAVAILABLE' if any(x in msg for x in ('video unavailable','private video','has been removed','not available anymore','does not exist','blocked due to the claimed content','copyright')) else 'AUTH_REQUIRED' if any(x in msg for x in ('sign in to confirm your age','age-restricted','age restricted','inappropriate for some users','not a bot')) else 'FAILED')
                     target.error=str(exc)[:600]
                     target.retry_after=time.time()+600 if target.state=='FAILED' else 0
                 print('[FAILED]',ident,str(exc),flush=True)
             finally:
+                if active:
+                    with self.lock:self.active_downloads-=1
                 if not handed_off:
                     with self.lock:self.scheduled.discard(ident)
                     self.pipeline_slots.release()
@@ -178,15 +232,24 @@ class Service:
 
     def _encode_loop(self):
         while self.running:
-            try:ident,item,context=self.encode_todo.get(timeout=.3)
+            try:ident,item,context,job_epoch,cancel=self.encode_todo.get(timeout=.3)
             except queue.Empty:continue
-            try:self._encode(item,context)
+            active=False
+            try:
+                with self.lock:
+                    if self.flushing or job_epoch!=self.flush_epoch or ident not in self.items:
+                        continue
+                    self.active_encodes+=1;active=True
+                self._encode(item,context,cancel)
             except Exception as exc:
                 with self.lock:
-                    item.state='FAILED';item.error=str(exc)[:600];item.retry_after=time.time()+600
+                    if not self.flushing and job_epoch==self.flush_epoch:
+                        item.state='FAILED';item.error=str(exc)[:600];item.retry_after=time.time()+600
                 print('[ENCODE FAILED]',ident,str(exc),flush=True)
             finally:
-                with self.lock:self.scheduled.discard(ident)
+                with self.lock:
+                    if active:self.active_encodes-=1
+                    self.scheduled.discard(ident)
                 self.pipeline_slots.release()
                 self.encode_todo.task_done()
 
@@ -196,12 +259,23 @@ class Service:
             raise RuntimeError((proc.stderr or 'yt-dlp metadata failed')[-600:])
         return proc
 
-    def _download(self,item):
+    def _download(self,item,cancel=None):
         folder=self.root/('item_'+item.ident);folder.mkdir(exist_ok=True);item.folder=folder
         fmt='bv*[height<=1080][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=1080]+ba/b[height<=1080]'
         cookies=self._cookies()
         def run(args):
-            proc=subprocess.run(['yt-dlp','--no-config',*args],capture_output=True,text=True,check=False)
+            proc=subprocess.Popen(['yt-dlp','--no-config',*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+            while True:
+                if cancel is not None and cancel.is_set():
+                    proc.terminate()
+                    try:proc.communicate(timeout=2)
+                    except subprocess.TimeoutExpired:proc.kill();proc.communicate()
+                    raise RuntimeError('Flush cancelled yt-dlp')
+                try:
+                    out,err=proc.communicate(timeout=.25)
+                    break
+                except subprocess.TimeoutExpired:continue
+            proc=type('Result',(),{'returncode':proc.returncode,'stdout':out,'stderr':err})()
             if proc.returncode:
                 # Last diagnostic lines, not the entire command or cookie contents.
                 lines=[line.strip() for line in (proc.stderr or '').splitlines() if line.strip()]
@@ -230,7 +304,7 @@ class Service:
         if not sources:raise RuntimeError('Source file not found')
         return sources[0],meta,duration,folder
 
-    def _encode(self,item,context):
+    def _encode(self,item,context,cancel=None):
         source,meta,duration,folder=context
         item.state='PREPARING'
         chapters=meta.get('sponsorblock_chapters') or [c for c in (meta.get('chapters') or []) if isinstance(c,dict) and c.get('category')]
@@ -252,7 +326,7 @@ class Service:
                     item.state='READY_PARTIAL'
                     print('[READY_PARTIAL]',item.ident,round(item.prepared_seconds,2),'seconds',flush=True)
         work=folder/'hwcheck';work.mkdir(exist_ok=True)
-        item.encoding=encode_incrementally(source,output,duration,ranges,self.encoder,work,progress,zero_copy=self.zero_copy)
+        item.encoding=encode_incrementally(source,output,duration,ranges,self.encoder,work,progress,zero_copy=self.zero_copy,cancel_event=cancel)
         item.method=item.encoding['encoder']
         print('[ENCODING]',item.ident,json.dumps(item.encoding),flush=True)
         item.segments=segments(output);item.diagnostics=diagnose(item.segments)
@@ -278,7 +352,9 @@ class Service:
     def _play_loop(self):
         while self.running:
             with self.lock:
-                ident=(self.requested if self.items.get(self.requested) and self.items[self.requested].state in ('READY_PARTIAL','READY_FULL') else None) if self.host_controlled else next((x for x in self.order if self.items[x].state in ('READY_PARTIAL','READY_FULL')),None)
+                if self.flushing:ident=None
+                elif self.host_controlled:ident=self.requested if self.items.get(self.requested) and self.items[self.requested].state in ('READY_PARTIAL','READY_FULL') else None
+                else:ident=next((x for x in self.order if self.items[x].state in ('READY_PARTIAL','READY_FULL')),None)
                 if ident:
                     if ident in self.order:self.order.remove(ident)
                     self.requested=None;self.selected=ident
@@ -333,7 +409,7 @@ class Service:
             for k in terminal[:-self.terminal_limit]:
                 del self.items[k]
             cache_stats=usage(self.root,self.limit)
-            return {'version':'0.4.7','prepare_only':self.prepare_only,'host_controlled':self.host_controlled,'requested':self.requested,'selected':self.selected,'cache':cache_stats,'current':self.current,'play_position_seconds':round(self.play_position,2),'play_duration_seconds':round(self.play_duration,2),'pending_order':list(self.order),
+            return {'version':'0.4.8','prepare_only':self.prepare_only,'host_controlled':self.host_controlled,'requested':self.requested,'selected':self.selected,'cache':cache_stats,'current':self.current,'play_position_seconds':round(self.play_position,2),'play_duration_seconds':round(self.play_duration,2),'pending_order':list(self.order),
                     'cache_bytes':sum(x.bytes for x in self.items.values()),'cache_limit_bytes':self.limit,
                     'items':{k:{'state':v.state,'title':v.title,'method':v.method,'auth_method':v.auth_method,'encoding':v.encoding,
                                 'segments':len(v.segments),'prepared_seconds':round(v.prepared_seconds,2),
