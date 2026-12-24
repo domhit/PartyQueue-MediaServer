@@ -1,5 +1,5 @@
 [Unit]
-Description=PartyQueue MediaServer v0.4.0
+Description=PartyQueue MediaServer v0.4.8
 After=network-online.target
 Wants=network-online.target
 RequiresMountsFor=/var/cache/partyqueue
@@ -11,7 +11,7 @@ WorkingDirectory=/opt/partyqueue/PartyQueue-MediaServer
 EnvironmentFile=/etc/partyqueue-media.env
 Environment=PYTHONPATH=/opt/partyqueue/PartyQueue-MediaServer/src
 Environment=LIBVA_DRIVER_NAME=iHD
-ExecStart=/opt/partyqueue/PartyQueue-MediaServer/.venv/bin/python -m pqms.cli --encoder vaapi --experimental-zero-copy --cache /var/cache/partyqueue --cache-gb 4 --bind 0.0.0.0 --port 8090 --headless
+ExecStart=/opt/partyqueue/PartyQueue-MediaServer/.venv/bin/python -m pqms.cli --encoder vaapi --experimental-zero-copy --cache /var/cache/partyqueue --cache-gb 4 --bind 0.0.0.0 --port 8090 --host-controlled --headless
 Restart=always
 RestartSec=5
 TimeoutStopSec=20

@@ -1,14 +1,17 @@
-# Roadmap
+# Roadmap und Entwicklungsstand
 
-- v0.2.3: benchmark full QSV/VAAPI H.264 encode and 2-second HLS segments on Windows; check SponsorBlock cuts and audio playback.
-- Next: verify performance on J4125 and enable compatible hardware decoding through filter graph when possible.
-- Next: incremental prefetch, partial readiness and bounded RAM cache.
-- Next: integrate existing PartyQueue queue snapshot and readiness-aware next-title selection, without interrupting the current video.
-- Next: measure sync across two Android TVs and evaluate Media3/ExoPlayer client.
-- Later: Docker/LXC, audio-only stream, local media and visualizations.
+## Umgesetzt bis 0.4.8
 
-- v0.2.4: validate hardware HLS output on Xiaomi; compare QSV versus software fallback and measure segment lengths.
+- Vollständige H.264/AAC-HLS-Aufbereitung, SponsorBlock, Segmentvalidierung und Hardware-Fallback.
+- Inkrementelles HLS mit `READY_PARTIAL` / `READY_FULL` und RAM-Cache-Buchhaltung.
+- VAAPI-Zero-Copy auf CT108; ein paralleler Downloader und Encoder.
+- PartyQueue-gesteuerte Queue, Prioritäten, Play und Skip; wiederholte Video-IDs.
+- Anonymer Download mit Cookie-Fallback, 24-h-Cookie-Check und Host-Upload.
+- Authentifizierter Flush für Partyende/-wechsel.
 
-- v0.3.0: partial HLS readiness from a fully downloaded source. Next: bounded RAM cache, partial source download, queue-snapshot integration and multi-client sync.
+## Offen / optional
 
-- v0.3.1: RAM-first cache accounting and safe eviction. Next: strict pressure handling for running jobs, partial source download, concurrent preparation, and PartyQueue readiness adapter.
+- Langfristige Client-Synchronisation über unterschiedliche Geräte (derzeit keine Frame-Synchronität).
+- Bessere Netzwerkfehlerdiagnose bei gelegentlichen Order-Sync-Verbindungsabbrüchen.
+- Optional Audio-only, lokale Medien, weitere Encoder-/Schnittoptimierung.
+- Eigenständiges PartyQueue-Produkt ist ein separates Projekt, nicht Bestandteil von 0.4.8.

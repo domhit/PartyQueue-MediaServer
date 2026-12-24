@@ -1,15 +1,11 @@
-# Architecture
+# Architektur
 
-The existing PartyQueue remains authoritative for guest wishes, voting, ordering, repeat prevention, and choosing a ready next title. MediaServer only resolves, downloads, prepares, caches, reports readiness and streams. Its local terminal queue is for testing only.
+PartyQueue ist maßgeblich für Party, Queue, Wünsche, Voting, Skip und nächste Video-ID. MediaServer verarbeitet nur Aufträge, verwaltet den Cache und liefert HLS.
 
-v0.2.3 pipeline: yt-dlp metadata/SponsorBlock -> <=1080p source download -> ffprobe -> decode and FFmpeg trim/concat SponsorBlock ranges -> CFR H.264 full encode (QSV/VAAPI/software) + AAC -> forced 2-second keyframes -> HLS segments -> rolling live playlist -> VLC.
+1. yt-dlp löst Metadaten/SponsorBlock auf und lädt die vollständige Quelle (anonym, gegebenenfalls Cookie-Fallback).
+2. Ein Downloader und ein Encoder arbeiten parallel, mit zwei Pipeline-Slots.
+3. FFmpeg erstellt H.264/AAC mit etwa 2-s-HLS-Segmenten. Auf CT108: VAAPI-Zero-Copy-Decode/Scale/Encode. SponsorBlock-Cuts via ffconcat sind in diesem Modus näherungsweise; Software-Baseline bleibt für Diagnose verfügbar.
+4. Ab 15 Sekunden vorbereiteten Segmenten `READY_PARTIAL`; nach vollständiger Validierung `READY_FULL`. Die HLS-Live-Playlist wird fortlaufend aus Segmenten des ausgewählten Titels gespeist.
+5. Ein gemeinsamer Stream kann von mehreren VLC-/Browser-Clients gelesen werden, ohne garantierte Frame-Synchronität.
 
-Hardware encode is optional and self-tested; hardware decode is not enabled due to CPU-based trim/concat filter graph. Full encoding simplifies GOP and timestamp continuity but does not eliminate client buffering or decoder issues. Source frame rate is preserved when practical; source resolution is not upscaled.
-
-Deployment target: Proxmox J4125, Linux Docker or LXC with Intel media device access and tmpfs, subject to OPNsense CPU/memory protection. Future: partial-ready segment preparation, bounded RAM, PartyQueue adapter, shared playback clock and audio-only stream.
-
-
-v0.3.0 separates complete source download from incremental encoding. Completed HLS segments can be played once 15 seconds are ready; encoding continues in the background. The cache is still disk-backed by default, and source downloads are not incremental.
-
-
-v0.3.1: cache accounting covers the entire cache root, including source downloads and in-progress output. Eviction only targets READY_FULL items not currently playing/selected; partial or in-progress media is protected. The software budget is advisory; a quota-limited RAM disk/tmpfs is required to bound real writes.
+`POST /api/flush` bricht aktive Arbeiten ab, wartet auf deren Ende und räumt Session-Dateien auf. Cache-Budget ist advisory; ein tmpfs-Limit begrenzt echte Speicherbelegung.

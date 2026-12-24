@@ -1,22 +1,7 @@
-# Prepare-only experimental mode
+# Diagnosemodus: Prepare-only
 
-Use `--prepare-only` to download and encode without starting the live playback
-worker. No PLAY is emitted and prepared items remain READY_FULL; their HLS
-files are not deleted after 54 seconds. The HTTP live playlist is not started;
-inspect the completed HLS index directly in the session cache directory.
+`--prepare-only` lädt und encodiert Videos ohne Live-Wiedergabe. Mit `--test-window START:END` lässt sich ein Abschnitt untersuchen. Beispiel auf CT108:
 
-Baseline:
-```
-LIBVA_DRIVER_NAME=iHD PYTHONPATH=src python -m pqms.cli --encoder vaapi --test-window 360:450 --prepare-only --cache /var/cache/partyqueue --cache-gb 4 --port 8090
-```
-Zero-copy: add `--experimental-zero-copy`.
+`LIBVA_DRIVER_NAME=iHD PYTHONPATH=src python -m pqms.cli --encoder vaapi --experimental-zero-copy --prepare-only --test-window 360:450 --cache /var/cache/partyqueue --cache-gb 4`
 
-After READY, find the HLS index under the printed cache root:
-```
-find /var/cache/partyqueue -path '*item_GT3Cg7dmWxE/hls/index.m3u8'
-```
-To create a local MKV reference, use `ffmpeg -i /path/index.m3u8 -c copy /path/reference.mkv`.
-The generated files persist until explicitly deleted; this mode does not
-clean session cache automatically. Ensure there is enough tmpfs space.
-Stop the process before removing its cache. This is a diagnostic-only mode,
-not for production and not a replacement for the existing PartyQueue.
+Dieser Modus ist für lokale Diagnosen, nicht für den PartyQueue-Produktivbetrieb. Dateien bleiben bis zum manuellen Aufräumen erhalten. Keine zweite Instanz im selben Cache starten.

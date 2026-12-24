@@ -1,41 +1,13 @@
-# CT 108 headless deployment (Debian 13)
+# CT108: Debian 13 / Proxmox
 
-The API and HLS stream are LAN-only. Never forward port 8090 to the Internet
-without separate authentication, authorization, TLS, and rate limiting.
-The API key protects mutations only; GET status and stream are LAN-readable.
+**Ziel:** CT108 auf J4125, Intel iHD (`/dev/dri/renderD128`), 4-GiB-tmpfs `/var/cache/partyqueue`, LAN-Port 8090. Keine direkte Internetfreigabe.
 
-Generate a key with `openssl rand -hex 32` and put it in a root-owned
-`/etc/partyqueue-media.env` as `PQMS_API_TOKEN=...` (chmod 600).
+1. `ffmpeg`, `ffprobe`, `yt-dlp` und Python-Umgebung bereitstellen; VAAPI-Zugriff prüfen.
+2. `/etc/partyqueue-media.env` mit `PQMS_API_TOKEN` (zufälliger Schlüssel, z. B. `openssl rand -hex 32`) und optional `PQMS_YOUTUBE_COOKIES=/etc/partyqueue-youtube-cookies.txt` erstellen; Dateirechte `0600`.
+3. `deploy/partyqueue-media.service` nach `/etc/systemd/system/` kopieren und Arbeitsverzeichnis/venv-Pfad anpassen.
+4. `systemctl daemon-reload`, `systemctl enable --now partyqueue-media`, `systemctl status partyqueue-media`.
+5. `curl http://127.0.0.1:8090/api/health` prüfen (`0.4.8`), danach PartyQueue-Host mit URL/Token konfigurieren.
 
-Install the provided `deploy/partyqueue-media.service` in `/etc/systemd/system/`.
-Adjust User/Group and WorkingDirectory if using a dedicated service account.
-Ensure that account has write access to `/var/cache/partyqueue` and GPU
-access to `/dev/dri/renderD128`. For first test root is used as in CT108.
+Der systemd-Dienst muss `--host-controlled` verwenden, sonst wird `/api/play` abgelehnt. Nur eine Instanz pro Cache-Root; vorhandener Lock verhindert parallelen Betrieb. `journalctl -u partyqueue-media -f` zeigt Diagnosemeldungen.
 
-```
-systemctl daemon-reload
-systemctl enable --now partyqueue-media
-journalctl -u partyqueue-media -f
-```
-
-Set CT108 to start on boot on host t800 with `pct set 108 -onboot 1`.
-A single-process lock prevents two instances sharing the same cache root.
-At startup, abandoned `partyqueue_v023_*` directories are removed.
-Do not place manually preserved diagnostic files inside those directories.
-
-## API
-
-```
-curl http://192.168.0.158:8090/api/health
-curl -H 'X-API-Key: YOUR_TOKEN' -H 'Content-Type: application/json' \
-  -d '{"url":"https://www.youtube.com/watch?v=jRGrNDV2mKc"}' \
-  http://192.168.0.158:8090/api/queue
-curl http://192.168.0.158:8090/api/status
-curl http://192.168.0.158:8090/api/items
-curl -X PUT -H 'X-API-Key: YOUR_TOKEN' -H 'Content-Type: application/json' \
-  -d '{"ids":["FdBqOCS8LmM"]}' http://192.168.0.158:8090/api/queue/order
-```
-
-The API order is only the test preparation order; existing PartyQueue remains
-authoritative. One live stream is shared among clients, not synchronized.
-The current playback loop begins on READY_PARTIAL and is not client-driven.
+`POST /api/flush` erfordert `X-API-Key`; 503 bedeutet, dass noch ein Worker/Playback aktiv ist. Cache nicht manuell während laufender Jobs löschen. HLS und Status sind im LAN ohne Authentifizierung erreichbar; für externen Zugriff TLS und Zugriffskontrolle vorschalten.
