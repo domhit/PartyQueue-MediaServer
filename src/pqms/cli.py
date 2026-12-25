@@ -41,7 +41,7 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def do_POST(self):
-        if urlsplit(self.path).path not in ('/api/queue','/api/play','/api/skip','/api/cookies/check','/api/cookies/upload','/api/flush'):self.respond(404,{'error':'Not found'});return
+        if urlsplit(self.path).path not in ('/api/queue','/api/play','/api/skip','/api/cookies/check','/api/cookies/upload','/api/flush','/api/next/commit','/api/next/cancel'):self.respond(404,{'error':'Not found'});return
         if not self.authorized():self.respond(401,{'error':'Unauthorized'});return
         try:
             path=urlsplit(self.path).path
@@ -54,11 +54,15 @@ class Handler(BaseHTTPRequestHandler):
                 try:self.respond(200,self.server.cookies.upload(self.rfile.read(int(length))))
                 except (ValueError,OSError) as exc:self.respond(400,{'error':str(exc)})
                 return
+            if path=='/api/next/cancel':
+                self.respond(200,self.server.service.cancel_next());return
             if path=='/api/flush':
                 try:self.respond(200,self.server.service.flush())
                 except RuntimeError as exc:self.respond(503,{'error':str(exc)})
                 return
             data=self.read_json()
+            if path=='/api/next/commit':
+                self.respond(200,self.server.service.commit_next(data.get('current'),data.get('next')));return
             if path in ('/api/play','/api/skip'):
                 ident=data.get('id')
                 if not isinstance(ident,str):raise ValueError('id must be a string')
@@ -91,7 +95,7 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/items':
             self.respond(200,svc.status()['items']);return
         if path=='/api/health':
-            self.respond(200,{'ok':True,'version':'0.4.8','running':svc.running});return
+            self.respond(200,{'ok':True,'version':'0.4.9','running':svc.running});return
         if path=='/live.m3u8':
             if not svc.started:self.send_error(503,'Preparing stream');return
             data,mime=svc.playlist(),'application/vnd.apple.mpegurl'
@@ -111,7 +115,7 @@ class Handler(BaseHTTPRequestHandler):
             super().log_message(fmt,*args)
 
 def main():
-    p=argparse.ArgumentParser(description='PartyQueue MediaServer 0.4.8')
+    p=argparse.ArgumentParser(description='PartyQueue MediaServer 0.4.9')
     p.add_argument('--port',type=int,default=8090);p.add_argument('--bind',default='0.0.0.0')
     p.add_argument('--cache');p.add_argument('--cache-gb',type=float,default=4);p.add_argument('--window',type=int,default=30)
     p.add_argument('--encoder',choices=['auto','software','qsv','vaapi'],default='auto')

@@ -1,5 +1,5 @@
 [Unit]
-Description=PartyQueue MediaServer v0.4.8
+Description=PartyQueue MediaServer v0.4.9
 After=network-online.target
 Wants=network-online.target
 RequiresMountsFor=/var/cache/partyqueue

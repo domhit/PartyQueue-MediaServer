@@ -1,6 +1,6 @@
 # Roadmap und Entwicklungsstand
 
-## Umgesetzt bis 0.4.8
+## Umgesetzt bis 0.4.9
 
 - Vollständige H.264/AAC-HLS-Aufbereitung, SponsorBlock, Segmentvalidierung und Hardware-Fallback.
 - Inkrementelles HLS mit `READY_PARTIAL` / `READY_FULL` und RAM-Cache-Buchhaltung.
@@ -14,4 +14,4 @@
 - Langfristige Client-Synchronisation über unterschiedliche Geräte (derzeit keine Frame-Synchronität).
 - Bessere Netzwerkfehlerdiagnose bei gelegentlichen Order-Sync-Verbindungsabbrüchen.
 - Optional Audio-only, lokale Medien, weitere Encoder-/Schnittoptimierung.
-- Eigenständiges PartyQueue-Produkt ist ein separates Projekt, nicht Bestandteil von 0.4.8.
+- Eigenständiges PartyQueue-Produkt ist ein separates Projekt, nicht Bestandteil von 0.4.9.
