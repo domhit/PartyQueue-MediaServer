@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.9 (development)
+
+- Authenticated next-track commit/cancel API; host selects the successor.
+- Skip and flush invalidate the commitment; HLS discontinuities retained.
+
 ## 0.4.8
 
 - Authenticated POST /api/flush: cancels active playback and preparation, waits for writers, clears HLS segments and cache items; preserves cookies and settings. Returns 503 on timeout.

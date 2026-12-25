@@ -1,4 +1,4 @@
-# PartyQueue MediaServer 0.4.8
+# PartyQueue MediaServer 0.4.9
 
 LAN-basierter HLS-MediaServer für PartyQueue. PartyQueue steuert Partys, Wünsche, Votes, Titelwahl und Skip; dieser Dienst lädt YouTube-Medien mit yt-dlp, wendet SponsorBlock-Schnitte an, encodiert über FFmpeg und stellt einen gemeinsamen HLS-Stream bereit.
 

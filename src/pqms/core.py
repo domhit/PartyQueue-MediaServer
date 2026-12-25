@@ -76,7 +76,7 @@ class Service:
         self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True)
         self.live_root=self.root/'live';self.live_root.mkdir(exist_ok=True)
         self.limit=int(cache_gb*1024**3);self.window=window;self.encoder=encoder;self.sponsor=sponsor;self.zero_copy=zero_copy;self.test_window=test_window;self.prepare_only=prepare_only
-        self.host_controlled=host_controlled;self.requested=None;self.skip_generation=0
+        self.host_controlled=host_controlled;self.requested=None;self.committed_next=None;self.skip_generation=0
         self.lock=threading.RLock();self.items={};self.order=[];self.current=None;self.selected=None
         self.live=deque();self.sequence=0;self.discontinuities_before=0;self.started=False;self.running=True
         self.todo=queue.Queue();self.scheduled=set();self.cache_warning=False;self.play_position=0.0;self.play_duration=0.0
@@ -104,6 +104,7 @@ class Service:
             self.flush_epoch+=1
             self.skip_generation+=1
             self.requested=None
+            self.committed_next=None
         deadline=time.monotonic()+timeout
         while time.monotonic()<deadline:
             with self.lock:
@@ -163,12 +164,29 @@ class Service:
                 raise ValueError('Video not playable')
             self.requested=ident
 
+    def commit_next(self, current, following):
+        """Host-authorized one-shot transition. Never select from the server queue."""
+        with self.lock:
+            if self.flushing or not self.host_controlled:
+                raise ValueError('Host control unavailable')
+            if self.current != current or current == following:
+                raise ValueError('Current video mismatch')
+            item=self.items.get(following)
+            if not item or item.state != 'READY_FULL' or not item.complete or not item.segments:
+                raise ValueError('Next video must be fully prepared')
+            self.committed_next=(current,following)
+            return {'ok':True,'current':current,'next':following}
+    def cancel_next(self):
+        with self.lock:
+            self.committed_next=None
+            return {'ok':True}
     def skip(self, expected):
         with self.lock:
             if not self.host_controlled:raise ValueError('Host control is not enabled')
             if self.current != expected and self.requested != expected:
                 raise ValueError('Current video mismatch')
             self.skip_generation += 1
+            self.committed_next=None
             self.requested=None
             if self.current is None:
                 self.order=[x for x in self.order if x!=expected]
@@ -342,7 +360,7 @@ class Service:
 
     def evict(self):
         with self.lock:
-            removed=evict_to_budget(self.root,self.limit,self.items,self.order,self.current,self.selected)
+            removed=evict_to_budget(self.root,self.limit,self.items,self.order,self.current,self.committed_next[1] if self.committed_next else self.selected)
             if removed:print('[CACHE EVICT]',','.join(removed),flush=True)
             stats=usage(self.root,self.limit)
             if stats['over_budget']:
@@ -353,6 +371,10 @@ class Service:
         while self.running:
             with self.lock:
                 if self.flushing:ident=None
+                elif self.host_controlled and self.requested is None and self.committed_next:
+                    previous,following=self.committed_next
+                    self.committed_next=None
+                    ident=following if self.items.get(following) and self.items[following].state=='READY_FULL' else None
                 elif self.host_controlled:ident=self.requested if self.items.get(self.requested) and self.items[self.requested].state in ('READY_PARTIAL','READY_FULL') else None
                 else:ident=next((x for x in self.order if self.items[x].state in ('READY_PARTIAL','READY_FULL')),None)
                 if ident:
@@ -409,7 +431,7 @@ class Service:
             for k in terminal[:-self.terminal_limit]:
                 del self.items[k]
             cache_stats=usage(self.root,self.limit)
-            return {'version':'0.4.8','prepare_only':self.prepare_only,'host_controlled':self.host_controlled,'requested':self.requested,'selected':self.selected,'cache':cache_stats,'current':self.current,'play_position_seconds':round(self.play_position,2),'play_duration_seconds':round(self.play_duration,2),'pending_order':list(self.order),
+            return {'version':'0.4.9','prepare_only':self.prepare_only,'host_controlled':self.host_controlled,'requested':self.requested,'committed_next':self.committed_next[1] if self.committed_next else None,'selected':self.selected,'cache':cache_stats,'current':self.current,'play_position_seconds':round(self.play_position,2),'play_duration_seconds':round(self.play_duration,2),'pending_order':list(self.order),
                     'cache_bytes':sum(x.bytes for x in self.items.values()),'cache_limit_bytes':self.limit,
                     'items':{k:{'state':v.state,'title':v.title,'method':v.method,'auth_method':v.auth_method,'encoding':v.encoding,
                                 'segments':len(v.segments),'prepared_seconds':round(v.prepared_seconds,2),

@@ -6,7 +6,7 @@
 2. `/etc/partyqueue-media.env` mit `PQMS_API_TOKEN` (zufälliger Schlüssel, z. B. `openssl rand -hex 32`) und optional `PQMS_YOUTUBE_COOKIES=/etc/partyqueue-youtube-cookies.txt` erstellen; Dateirechte `0600`.
 3. `deploy/partyqueue-media.service` nach `/etc/systemd/system/` kopieren und Arbeitsverzeichnis/venv-Pfad anpassen.
 4. `systemctl daemon-reload`, `systemctl enable --now partyqueue-media`, `systemctl status partyqueue-media`.
-5. `curl http://127.0.0.1:8090/api/health` prüfen (`0.4.8`), danach PartyQueue-Host mit URL/Token konfigurieren.
+5. `curl http://127.0.0.1:8090/api/health` prüfen (`0.4.9`), danach PartyQueue-Host mit URL/Token konfigurieren.
 
 Der systemd-Dienst muss `--host-controlled` verwenden, sonst wird `/api/play` abgelehnt. Nur eine Instanz pro Cache-Root; vorhandener Lock verhindert parallelen Betrieb. `journalctl -u partyqueue-media -f` zeigt Diagnosemeldungen.
 
